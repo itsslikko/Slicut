@@ -1,0 +1,75 @@
+name: Bug Report / Hardware Test
+description: Report a bug, export fallback, or share Linux GPU test results for SliCut
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **SliCut**! Please fill out the details below so we can reproduce the issue on your Linux + GPU setup.
+
+  - type: input
+    id: slicut_version
+    attributes:
+      label: SliCut Version / Commit
+      placeholder: "e.g., v4.1.2-beta or git commit hash"
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: Linux Distro & Desktop Environment
+      placeholder: "e.g., Fedora 44 KDE Plasma (Wayland), Ubuntu 24.04 GNOME, Arch Hyprland"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: gpu
+    attributes:
+      label: GPU & Video Encoder
+      options:
+        - Intel (VAAPI)
+        - AMD (VAAPI)
+        - NVIDIA (NVENC / CUDA)
+        - Software CPU only (libx264)
+        - Hybrid / Dual GPU (please specify below)
+    validations:
+      required: true
+
+  - type: input
+    id: env_versions
+    attributes:
+      label: Python, FFmpeg & libmpv Info
+      description: Optional output of `python3 --version`, `ffmpeg -version | head -n 1`, and whether `libmpv` is installed.
+      placeholder: "e.g., Python 3.13, FFmpeg 7.1, libmpv installed"
+    validations:
+      required: false
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What Happened?
+      description: Describe the bug or unexpected fallback clearly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Import a 1080p 60fps MP4
+        2. Add Vignette FX
+        3. Click Export -> Start Render
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Render Log / slicut.log
+      description: Paste the Export Render Log or relevant lines from `~/.config/slicut/slicut.log`.
+      render: shell
+    validations:
+      required: false
