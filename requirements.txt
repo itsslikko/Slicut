@@ -1,0 +1,14 @@
+# Core Desktop UI & Hardware Playback
+PySide6>=6.6.0,<7.0.0
+python-mpv>=1.0.7,<2.0.0
+numpy>=1.24.0,<3.0.0
+
+# Optional Offline AI Tools (installed on-demand via Settings -> AI Tools):
+# piper-tts>=1.2.0,<2.0.0
+# faster-whisper>=1.1.0,<2.0.0
+# yt-dlp>=2025.1.0,<2028.0.0
+#
+# System Dependencies (Fedora / Ubuntu / Arch):
+# - ffmpeg, ffprobe
+# - libmpv (Fedora: sudo dnf install mpv-libs mpv-devel)
+# - Intel VAAPI (Fedora: sudo dnf install intel-media-driver libva-utils)
