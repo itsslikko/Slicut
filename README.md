@@ -1,36 +1,47 @@
-# SliCut v4.2.0
+# SliCut
+
+[![SliCut Tests](https://github.com/itsslikko/Slicut/actions/workflows/tests.yml/badge.svg)](https://github.com/itsslikko/Slicut/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/itsslikko/Slicut?include_prereleases&label=beta&color=E53935)](https://github.com/itsslikko/Slicut/releases)
 
 A fast, offline-first Linux desktop video editor built with **PySide6 (Qt6)**, **libmpv**, **FFmpeg**, and **NumPy** — tuned for smooth editing and low-CPU exports even on 8 GB RAM laptops.
 
+
+![SliCut Timeline & Preview](assets/screenshot.png) 
+
+> **Public Beta (`v4.1.2-beta`):** Verified on **Fedora KDE Plasma (Wayland), 11th-Gen Intel Core i3 (Intel UHD VAAPI), 8 GB RAM**.
+> Testing feedback is welcome on **NVIDIA (NVENC/CUDA)**, **AMD VAAPI**, **Ubuntu / Debian / Arch**, and **no-libmpv** setups — please [open a bug report](https://github.com/itsslikko/Slicut/issues/new?template=bug_report.yml) if anything falls back or breaks.
+
 ## Key Features
-- **Hardware-Accelerated Preview & Multi-Track Audio:** Native OpenGL `libmpv` playback with PipeWire hardware audio-clock slaving (up to 10 simultaneous audio tracks), real-time Audio FX (`lavfi`), live Fade In/Out curves, and a `Full / 1/2 / 1/4` preview quality toggle.
-- **Hybrid Pure-GPU Smart-Segment Export:** Automatically splits plain full-frame video from composited segments (text, overlays, transitions, keyframes, FX, grading) so unmodified footage encodes 100% on GPU (`h264_vaapi` / `h264_nvenc`) with automatic fallback to software `libx264`.
+- **Hardware-Accelerated Preview & Multi-Track Audio:** Native OpenGL `libmpv` playback with PipeWire hardware audio-clock slaving (up to 10 simultaneous audio tracks), real-time Audio FX (`lavfi`), live Fade In/Out curves, VFR import warnings, and a `Full / 1/2 / 1/4` preview quality toggle.
+- **4-Tier Hybrid GPU Smart-Segment Export:** Automatically splits timelines across Pure-GPU VAAPI/CUDA VRAM (`setpts`, `scale_vaapi`/`scale_cuda`, `procamp_vaapi`, `sharpness_vaapi`), native C FFmpeg filters (`fps` applied before CPU FX), baked static PNG overlays, and the Python `UnifiedCompositor` safety net — with automatic per-segment fallbacks, temp-folder disk fallback (`~/.cache/slicut/tmp`), and a 180 s stall watchdog.
 - **Unified Single-Engine Compositor:** 62 video FX, 58 transitions (plus custom luma-matte wipes), 28 audio FX, 14 built-in text/caption presets, 10 procedural motion graphics, Bezier keyframe curves, `.cube` 3D LUTs, chroma key, crop, background removal, and 2D character bone rigging.
 - **Creator Kits (`.slicutpack`):** Ships with 3 offline Starter Kits (YouTube & Shorts, Gaming & Phonk, Cinema & Documentary) with atomic staging and ZIP-safety validation.
-- **Project Safety:** Atomic project saves with `.bak` backups, autosave crash recovery, integer `schema_version` migrations, persistent Media Bin state, missing-media relinking, and export pre-flight checks.
-- **Optional Offline AI Tools:** Natural local voiceovers with **Kokoro-ONNX** (plus lightweight **Piper TTS**) and offline auto-captions with **Faster-Whisper** (installed on-demand inside **Settings → AI Tools**).
+- **Project Safety:** Atomic project saves with `.bak` backups, autosave crash recovery, integer `schema_version` migrations, persistent Media Bin state, missing-media relinking, and output + temp-folder export pre-flight checks.
+- **Optional Offline AI Tools:** Local voiceovers with **Piper TTS** and offline auto-captions with **Faster-Whisper** (version-pinned and installed on-demand with explicit confirmation inside **Settings → AI Tools**).
 
 ## System Requirements
 - **OS:** Linux (tested on Fedora KDE Plasma / Wayland; works on Ubuntu, Debian, Arch)
 - **Python:** Python 3.12 or 3.13 recommended (`run.sh` automatically prefers `python3.13`)
-- **System Libraries:** `ffmpeg`, `ffprobe`, `libmpv` (optional hardware acceleration: Intel VAAPI `intel-media-driver` or NVIDIA NVENC)
+- **System Libraries:** `ffmpeg`, `ffprobe`, `libmpv` (optional hardware acceleration: Intel VAAPI `intel-media-driver`, AMD VAAPI `mesa-va-drivers`, or NVIDIA NVENC)
 
 ## Installation & Running
 
 ### 1. Install System Dependencies
 **Fedora:**
 ```bash
-sudo dnf install ffmpeg mpv-libs mpv-devel intel-media-driver libva-utils espeak-ng
+sudo dnf install ffmpeg mpv-libs mpv-devel intel-media-driver libva-utils
 ```
+*(AMD GPUs on Fedora: install `mesa-va-drivers-freeworld` from RPM Fusion for H.264 VAAPI.)*
 
 **Ubuntu / Debian:**
 ```bash
-sudo apt install python3-venv ffmpeg libmpv2 libmpv-dev libxcb-cursor0 espeak-ng
+sudo apt install python3-venv ffmpeg libmpv2 libmpv-dev libxcb-cursor0
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S ffmpeg mpv espeak-ng
+sudo pacman -S ffmpeg mpv
 ```
 
 ### 2. Launch SliCut
