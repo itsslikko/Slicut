@@ -4,6 +4,19 @@ All notable changes to SliCut are documented in this file, newest first.
 
 ---
 
+## SliCut 4.2.0 — Offline Kokoro-ONNX TTS, Faster-Whisper PyAV Fix & UI Polish
+
+### Offline AI Upgrades & Fixes
+- **Natural Offline Kokoro-ONNX TTS (`ai_engine.py`, `main.py`, `ui/settings_dialog.py`, `config.py`):** Added Kokoro-ONNX as the primary offline narrator engine alongside Piper TTS with 8 built-in narrator voices (`am_michael`, `am_fenrir`, `am_onyx`, `bm_george`, `bm_fable`, `af_heart`, `af_bella`, `bf_emma`), thread-safe lazy model caching, and one-click **Install Kokoro TTS** + **Download Models (~350 MB)** controls in **Settings → AI Tools**.
+- **Fixed Faster-Whisper `metadata_errors` Crash (`ai_engine.py`, `ui/settings_dialog.py`, `requirements.txt`):** Pinned `av>=11.0.0,<19.0.0` alongside `faster-whisper` so fresh installs avoid PyAV 19's removed `metadata_errors` argument.
+
+### UI & Workflow Redesign
+- **Clean 2-Tab AI Drawer (`main.py`):** Split the AI sidebar into **Voiceover** and **Captions** sub-tabs matching the Overlay drawer, giving the voiceover script editor full vertical expansion.
+- **Thumbnail Grid Community Kits Browser (`ui/community_kits.py`):** Redesigned the Community Kits Browser into a responsive multi-column thumbnail card grid with async cover loading, a sleek collapsible Catalog & Direct URL bar, and a click-to-expand detail view with full description, tags, checksum info, and install/update actions.
+- **Compact Single-Row Search & Filter (`ui/preview_cards.py`, `main.py`):** Removed redundant hint labels in Audio FX, Video FX, and Transitions drawers and merged the Search input and Category dropdown into a single compact row.
+
+---
+
 ## SliCut 4.1.1 — Directional Speed Blur Fix & Cross-Vendor Pure-GPU Export (Intel, AMD, NVIDIA)
 
 ### Bug Fixes

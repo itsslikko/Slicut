@@ -54,7 +54,7 @@ def get_default_vaapi_device(dev_dir: str = "/dev/dri") -> str:
 # ============================================================================
 CONFIG = {
     "APP_NAME": "SliCut",
-    "APP_VERSION": "4.1.1",
+    "APP_VERSION": "4.2.0",
     "KIT_SCHEMA_VERSION": 2,
     "PROJECT_SCHEMA_VERSION": 2,
     "MAX_DIRECT_DOWNLOAD_MB": 250,
@@ -78,6 +78,7 @@ CONFIG = {
     "DEFAULT_RESOLUTION": "16:9 — 1080p Full HD",
     "DEFAULT_VAAPI_DEVICE": get_default_vaapi_device(),
     "DEFAULT_VIDEO_ENCODER": "auto",
+    "KOKORO_MODEL_DIR": str(Path.home() / ".local" / "share" / "slicut" / "models" / "kokoro"),
     "DEFAULT_PIPER_BIN": "piper",
     "DEFAULT_PIPER_MODEL": str(Path.home() / "Voices" / "en_US-ryan-medium.onnx"),
     "DEFAULT_WHISPER_MODEL": "base.en",
@@ -502,6 +503,7 @@ class SettingsManager:
             "playback_backend": PLAYBACK_CONFIG["BACKEND"],
             "mpv_hwdec": PLAYBACK_CONFIG["HWDEC"],
             "autosave_interval_sec": 60,
+            "kokoro_model_dir": CONFIG["KOKORO_MODEL_DIR"],
             "piper_bin": CONFIG["DEFAULT_PIPER_BIN"],
             "piper_model": CONFIG["DEFAULT_PIPER_MODEL"],
             "whisper_model": CONFIG["DEFAULT_WHISPER_MODEL"],

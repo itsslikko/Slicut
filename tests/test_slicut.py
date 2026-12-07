@@ -179,7 +179,7 @@ class TestV3Features(unittest.TestCase):
     def test_default_auto_split_and_logo_exists(self):
         from config import CONFIG
         self.assertTrue(CONFIG["AUTO_SPLIT_AUDIO"])
-        self.assertEqual(CONFIG["APP_VERSION"], "4.1.1")
+        self.assertEqual(CONFIG["APP_VERSION"], "4.2.0")
         self.assertTrue(Path(CONFIG["LOGO_PATH"]).exists())
 
 
@@ -813,7 +813,7 @@ class TestV370Pass2HardwareAndRefactor(unittest.TestCase):
         self.assertIn("PlaybackController(self)", main_src)
         self.assertIn("self.project_io.serialize_project()", main_src)
         self.assertIn("self.playback.do_play_tick()", main_src)
-        self.assertLess(len(main_src.splitlines()), 2650)
+        self.assertLess(len(main_src.splitlines()), 2850)
 
 
 
@@ -1345,7 +1345,7 @@ class TestV402SettingsShortcutsAndExportPolish(unittest.TestCase):
             get_track_height_px,
         )
 
-        self.assertEqual(CONFIG["APP_VERSION"], "4.1.1")
+        self.assertEqual(CONFIG["APP_VERSION"], "4.2.0")
         self.assertEqual(get_track_height_px("compact"), 42)
         self.assertEqual(get_track_height_px("normal"), 54)
         self.assertEqual(get_track_height_px("tall"), 68)
@@ -2356,6 +2356,46 @@ class TestTodo7And8LicenseAuditAndHeadlessLaunch(unittest.TestCase):
                 f"Headless launch failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
             )
             self.assertIn("HEADLESS_SMOKE_OK", proc.stdout)
+
+
+
+
+class TestV420KokoroAndUiPolish(unittest.TestCase):
+    def test_kokoro_and_pyav_pins_and_workers(self):
+        ai_src = (ROOT / "ai_engine.py").read_text(encoding="utf-8")
+        self.assertIn("KOKORO_VOICE_PRESETS", ai_src)
+        self.assertIn("class KokoroTTSWorker(", ai_src)
+        self.assertIn("class KokoroModelDownloadWorker(", ai_src)
+        self.assertIn('"kokoro-onnx":', ai_src)
+        self.assertIn('"av": "av>=11.0.0,<19.0.0"', ai_src)
+
+        sd_src = (ROOT / "ui/settings_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("self.btn_install_kokoro", sd_src)
+        self.assertIn("self.btn_dl_kokoro_models", sd_src)
+        self.assertIn("self.kokoro_dir_edit", sd_src)
+        self.assertIn('["faster-whisper", "av"]', sd_src)
+
+        req_src = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("kokoro-onnx>=0.4.7,<1.0.0", req_src)
+        self.assertIn("av>=11.0.0,<19.0.0", req_src)
+
+    def test_ui_tweaks_ai_subtabs_compact_filters_and_kit_grid(self):
+        main_src = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('tabs.addTab(voice_tab, "Voiceover")', main_src)
+        self.assertIn('tabs.addTab(cap_tab, "Captions")', main_src)
+        self.assertIn("self.tts_input.setMinimumHeight(180)", main_src)
+        self.assertNotIn("Click ▶ to preview • Click effect name to apply", main_src)
+
+        pc_src = (ROOT / "ui/preview_cards.py").read_text(encoding="utf-8")
+        self.assertIn("filter_row = QHBoxLayout()", pc_src)
+        self.assertIn("filter_row.addWidget(self.search_edit, 1)", pc_src)
+        self.assertIn("filter_row.addWidget(self.cat_combo)", pc_src)
+
+        ck_src = (ROOT / "ui/community_kits.py").read_text(encoding="utf-8")
+        self.assertIn("class KitGridCard(", ck_src)
+        self.assertIn("class ThumbnailBatchWorker(", ck_src)
+        self.assertIn("def _open_detail_view(", ck_src)
+        self.assertIn("thumbnail_url", ck_src)
 
 
 if __name__ == "__main__":

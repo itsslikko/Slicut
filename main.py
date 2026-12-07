@@ -12,7 +12,14 @@ from PySide6.QtWidgets import (
     QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSplitter,
     QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
-from ai_engine import PiperTTSWorker, WhisperSTTWorker, check_ai_environment, parse_srt_file
+from ai_engine import (
+    KOKORO_VOICE_PRESETS,
+    KokoroTTSWorker,
+    PiperTTSWorker,
+    WhisperSTTWorker,
+    check_ai_environment,
+    parse_srt_file,
+)
 from auto_edit import BeatDetectWorker, SilenceDetectWorker, compute_ducking_keyframes
 from proxy_manager import ProxyManager
 from audio_fx import AUDIO_FX_CATALOG, AUDIO_FX_CATEGORIES, build_audio_filter_chain, single_audio_fx_to_ffmpeg
@@ -477,19 +484,23 @@ class SliCutWindow(QMainWindow):
         fl = QVBoxLayout(fx_tab)
         fl.setContentsMargins(6, 8, 6, 6)
         fl.setSpacing(8)
-        lbl_afx_hint = QLabel("Click ▶ to preview • Click effect name to apply")
-        lbl_afx_hint.setStyleSheet("color: #8A909E; font-size: 11px;")
-        fl.addWidget(lbl_afx_hint)
+        afx_filter_row = QHBoxLayout()
+        afx_filter_row.setContentsMargins(0, 0, 0, 0)
+        afx_filter_row.setSpacing(6)
 
         self.afx_search_edit = QLineEdit()
-        self.afx_search_edit.setPlaceholderText(f"Search {len(AUDIO_FX_CATALOG)} audio FX...")
+        self.afx_search_edit.setPlaceholderText(f"Search ({len(AUDIO_FX_CATALOG)})...")
         self.afx_search_edit.textChanged.connect(self._rebuild_audio_fx_list)
-        fl.addWidget(self.afx_search_edit)
 
         self.afx_cat_combo = QComboBox()
         self.afx_cat_combo.addItems(AUDIO_FX_CATEGORIES)
+        self.afx_cat_combo.setMinimumWidth(86)
+        self.afx_cat_combo.setMaximumWidth(120)
         self.afx_cat_combo.currentTextChanged.connect(self._rebuild_audio_fx_list)
-        fl.addWidget(self.afx_cat_combo)
+
+        afx_filter_row.addWidget(self.afx_search_edit, 1)
+        afx_filter_row.addWidget(self.afx_cat_combo)
+        fl.addLayout(afx_filter_row)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1021,17 +1032,16 @@ class SliCutWindow(QMainWindow):
     # DRAWER 5: OFFLINE AI
     # ------------------------------------------------------------------------
     def _build_ai_drawer(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(10)
+        root_w = QWidget()
+        root_lay = QVBoxLayout(root_w)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(6)
 
         self.ai_banner = QFrame()
         self.ai_banner.setObjectName("SubCard")
         bl = QVBoxLayout(self.ai_banner)
         bl.setContentsMargins(10, 8, 10, 8)
+        bl.setSpacing(6)
         self.lbl_ai_banner = QLabel()
         self.lbl_ai_banner.setWordWrap(True)
         self.btn_open_ai_settings = QPushButton("Install / Configure AI in Settings")
@@ -1039,61 +1049,116 @@ class SliCutWindow(QMainWindow):
         self.btn_open_ai_settings.clicked.connect(lambda: self._open_settings(3))
         bl.addWidget(self.lbl_ai_banner)
         bl.addWidget(self.btn_open_ai_settings)
-        lay.addWidget(self.ai_banner)
+        root_lay.addWidget(self.ai_banner)
 
-        lay.addWidget(QLabel("Piper TTS (Offline Local Voice):"))
+        tabs = QTabWidget()
+        tabs.setObjectName("SubTabs")
+
+        # Sub-Tab 1: Voiceover (Kokoro / Piper) with large expanding script box
+        voice_tab = QWidget()
+        vl = QVBoxLayout(voice_tab)
+        vl.setContentsMargins(6, 8, 6, 6)
+        vl.setSpacing(8)
+
+        eng_row = QHBoxLayout()
+        eng_row.addWidget(QLabel("Engine:"))
+        self.combo_tts_engine = QComboBox()
+        self.combo_tts_engine.addItems(["Kokoro (Natural)", "Piper"])
+        env_init = check_ai_environment(self.settings.data)
+        if not (env_init.get("kokoro_installed") and env_init.get("kokoro_model_ready")) and env_init.get("piper_installed"):
+            self.combo_tts_engine.setCurrentIndex(1)
+        self.combo_tts_engine.currentIndexChanged.connect(self._on_tts_engine_changed)
+        eng_row.addWidget(self.combo_tts_engine, 1)
+        vl.addLayout(eng_row)
+
+        self.kokoro_voice_row_widget = QWidget()
+        kv_row = QHBoxLayout(self.kokoro_voice_row_widget)
+        kv_row.setContentsMargins(0, 0, 0, 0)
+        kv_row.addWidget(QLabel("Voice:"))
+        self.combo_kokoro_voice = QComboBox()
+        self.combo_kokoro_voice.addItems(list(KOKORO_VOICE_PRESETS.keys()))
+        kv_row.addWidget(self.combo_kokoro_voice, 1)
+        vl.addWidget(self.kokoro_voice_row_widget)
+
         self.tts_input = QTextEdit()
-        self.tts_input.setPlaceholderText("Type your voiceover script here...")
-        self.tts_input.setMaximumHeight(95)
-        lay.addWidget(self.tts_input)
+        self.tts_input.setPlaceholderText("Type or paste your voiceover script here...")
+        self.tts_input.setMinimumHeight(180)
+        vl.addWidget(self.tts_input, 1)
 
         spd_row = QHBoxLayout()
-        spd_row.addWidget(QLabel("Voice Pace:"))
+        self.lbl_tts_pace = QLabel("Voice Speed:")
+        spd_row.addWidget(self.lbl_tts_pace)
         self.spin_tts_pace = QDoubleSpinBox()
         self.spin_tts_pace.setRange(0.6, 1.6)
         self.spin_tts_pace.setSingleStep(0.05)
         self.spin_tts_pace.setValue(1.0)
         spd_row.addWidget(self.spin_tts_pace)
-        lay.addLayout(spd_row)
+        vl.addLayout(spd_row)
 
         self.btn_run_piper = QPushButton("Generate Voice Clip (.wav)")
         self.btn_run_piper.setObjectName("PrimaryBtn")
         self.btn_run_piper.clicked.connect(self._run_piper_tts)
-        lay.addWidget(self.btn_run_piper)
+        vl.addWidget(self.btn_run_piper)
+        self._on_tts_engine_changed()
 
-        lay.addSpacing(8)
-        lay.addWidget(QLabel("Auto-Styled Captions (Whisper / SRT):"))
+        # Sub-Tab 2: Captions (Whisper / SRT)
+        cap_tab = QWidget()
+        cl = QVBoxLayout(cap_tab)
+        cl.setContentsMargins(6, 8, 6, 6)
+        cl.setSpacing(10)
+
+        cap_card = QFrame()
+        cap_card.setObjectName("SubCard")
+        ccl = QVBoxLayout(cap_card)
+        ccl.setContentsMargins(10, 10, 10, 10)
+        ccl.setSpacing(8)
+        ccl.addWidget(QLabel("Auto-Styled Captions"))
+
         cc_row = QHBoxLayout()
         cc_row.addWidget(QLabel("Style:"))
         self.combo_caption_style = QComboBox()
         cc_row.addWidget(self.combo_caption_style, 1)
-        lay.addLayout(cc_row)
+        ccl.addLayout(cc_row)
         self._refresh_caption_style_combo()
 
         self.btn_run_whisper = QPushButton("Transcribe Selected Clip")
+        self.btn_run_whisper.setObjectName("PrimaryBtn")
         self.btn_run_whisper.clicked.connect(self._run_whisper_stt)
-        lay.addWidget(self.btn_run_whisper)
+        ccl.addWidget(self.btn_run_whisper)
 
         self.btn_import_srt = QPushButton("Import .SRT Subtitles")
         self.btn_import_srt.clicked.connect(self._import_srt_captions)
-        lay.addWidget(self.btn_import_srt)
+        ccl.addWidget(self.btn_import_srt)
+        cl.addWidget(cap_card)
+        cl.addStretch()
+
+        tabs.addTab(voice_tab, "Voiceover")
+        tabs.addTab(cap_tab, "Captions")
+        root_lay.addWidget(tabs, 1)
 
         self.lbl_ai_status = QLabel("Ready.")
         self.lbl_ai_status.setWordWrap(True)
-        self.lbl_ai_status.setStyleSheet("color: #8A909E; font-size: 12px;")
-        lay.addWidget(self.lbl_ai_status)
+        self.lbl_ai_status.setStyleSheet("color: #8A909E; font-size: 11px; padding: 2px 6px;")
+        root_lay.addWidget(self.lbl_ai_status)
 
-        lay.addStretch()
-        scroll.setWidget(w)
-        return scroll
+        return root_w
+
+    def _on_tts_engine_changed(self):
+        is_kokoro = hasattr(self, "combo_tts_engine") and self.combo_tts_engine.currentIndex() == 0
+        if hasattr(self, "kokoro_voice_row_widget"):
+            self.kokoro_voice_row_widget.setVisible(is_kokoro)
+        if hasattr(self, "lbl_tts_pace"):
+            self.lbl_tts_pace.setText("Voice Speed:" if is_kokoro else "Voice Pace:")
 
     def _refresh_ai_tab_banner(self):
         env = check_ai_environment(self.settings.data)
+        kokoro_ready = env.get("kokoro_installed") and env.get("kokoro_model_ready")
         missing = []
-        if not env["piper_installed"]:
-            missing.append("Piper TTS")
-        elif not env["piper_model_ready"]:
-            missing.append("Piper Voice Model (.onnx)")
+        if not kokoro_ready:
+            if not env["piper_installed"]:
+                missing.append("Kokoro/Piper TTS")
+            elif not env["piper_model_ready"]:
+                missing.append("Voice Model (.onnx)")
         if not env["whisper_installed"]:
             missing.append("Faster-Whisper STT")
 
@@ -1469,13 +1534,43 @@ class SliCutWindow(QMainWindow):
 
     def _run_piper_tts(self):
         env = check_ai_environment(self.settings.data)
+        text = self.tts_input.toPlainText().strip()
+        if not text:
+            QMessageBox.information(self, "Enter Script", "Type your voiceover script first.")
+            return
+
+        use_kokoro = hasattr(self, "combo_tts_engine") and self.combo_tts_engine.currentIndex() == 0
+        if use_kokoro:
+            if not env.get("kokoro_installed") or not env.get("kokoro_model_ready"):
+                self._prompt_missing_ai(
+                    "Kokoro TTS Not Ready",
+                    "Kokoro TTS or its model files are not installed yet.\n"
+                    "Open Settings -> AI Tools to install Kokoro and download the models in one click.",
+                )
+                return
+
+            voice_label = self.combo_kokoro_voice.currentText()
+            voice_id, lang = KOKORO_VOICE_PRESETS.get(voice_label, ("am_michael", "en-us"))
+            self.lbl_ai_status.setText(f"Synthesizing audio with Kokoro ({voice_label})...")
+            self.btn_run_piper.setEnabled(False)
+            self._ai_worker = KokoroTTSWorker(
+                text=text,
+                voice_id=voice_id,
+                lang=lang,
+                speed=self.spin_tts_pace.value(),
+                model_dir=env.get("kokoro_model_dir", ""),
+            )
+            self._ai_worker.finished_wav.connect(self._on_piper_done)
+            self._ai_worker.failed.connect(self._on_ai_fail)
+            self._ai_worker.start()
+            return
+
         if not env["piper_installed"] or not env["piper_model_ready"]:
             self._prompt_missing_ai(
                 "Piper TTS Not Ready",
                 "Piper TTS or its .onnx voice model is not installed yet.\nOpen Settings -> AI Tools to install Piper and download a voice in one click.",
             )
             return
-        text = self.tts_input.toPlainText().strip()
         self.lbl_ai_status.setText("Synthesizing audio with Piper TTS...")
         self.btn_run_piper.setEnabled(False)
         self._ai_worker = PiperTTSWorker(
@@ -2493,7 +2588,7 @@ class SliCutWindow(QMainWindow):
         self.timeline.btn_zoom_fit.setIcon(get_icon("fit", ic, 15))
 
         self.btn_run_piper.setIcon(get_icon("mic", "#FFFFFF"))
-        self.btn_run_whisper.setIcon(get_icon("captions", ic))
+        self.btn_run_whisper.setIcon(get_icon("captions", "#FFFFFF"))
 
         w = self.settings.data["width"]
         h = self.settings.data["height"]

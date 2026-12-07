@@ -6,7 +6,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QComboBox, QGridLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 
@@ -533,7 +533,7 @@ class AnimatedThumbCard(QWidget):
 class SearchableCardLibrary(QWidget):
     item_clicked = Signal(dict)
 
-    def __init__(self, catalog: list[dict], categories: list[str], mode: str, hint: str, parent=None):
+    def __init__(self, catalog: list[dict], categories: list[str], mode: str, hint: str = "", parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.mode = mode
@@ -541,20 +541,23 @@ class SearchableCardLibrary(QWidget):
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(6)
 
-        lbl = QLabel(hint)
-        lbl.setWordWrap(True)
-        lbl.setStyleSheet("color: #8A909E; font-size: 11px;")
-        lay.addWidget(lbl)
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.setSpacing(6)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(f"Search {len(catalog)} items...")
+        self.search_edit.setPlaceholderText(f"Search ({len(catalog)})...")
         self.search_edit.textChanged.connect(self._rebuild)
-        lay.addWidget(self.search_edit)
 
         self.cat_combo = QComboBox()
         self.cat_combo.addItems(categories)
+        self.cat_combo.setMinimumWidth(86)
+        self.cat_combo.setMaximumWidth(120)
         self.cat_combo.currentTextChanged.connect(self._rebuild)
-        lay.addWidget(self.cat_combo)
+
+        filter_row.addWidget(self.search_edit, 1)
+        filter_row.addWidget(self.cat_combo)
+        lay.addLayout(filter_row)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -569,7 +572,7 @@ class SearchableCardLibrary(QWidget):
 
     def update_catalog(self, catalog: list[dict], categories: list[str] | None = None):
         self.catalog = list(catalog)
-        self.search_edit.setPlaceholderText(f'Search {len(self.catalog)} items...')
+        self.search_edit.setPlaceholderText(f'Search ({len(self.catalog)})...')
         if categories is not None:
             cur = self.cat_combo.currentText()
             self.cat_combo.blockSignals(True)

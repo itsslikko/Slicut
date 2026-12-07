@@ -8,8 +8,10 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 from ai_engine import (
+    KOKORO_MODEL_URLS,
     OPTIONAL_PACKAGE_PINS,
     PIPER_VOICE_PRESETS,
+    KokoroModelDownloadWorker,
     PackageInstallWorker,
     PiperVoiceDownloadWorker,
     check_ai_environment,
@@ -100,7 +102,7 @@ class SettingsDialog(QDialog):
         self.pages.addWidget(self._wrap_card("Appearance & Theme", self._page_appearance()))
         self.pages.addWidget(self._wrap_card("Video & Resolution", self._page_video()))
         self.pages.addWidget(self._wrap_card("Playback & Performance", self._page_performance()))
-        self.pages.addWidget(self._wrap_card("AI Tools (Optional — Piper & Whisper)", self._page_ai()))
+        self.pages.addWidget(self._wrap_card("AI Tools (Optional — Kokoro, Piper & Whisper)", self._page_ai()))
         self.pages.addWidget(self._wrap_card("Keyboard Shortcuts & App Presets", self._page_shortcuts()))
         self.pages.addWidget(self._wrap_card("Storage & Cache", self._page_storage()))
         body.addWidget(self.pages, 1)
@@ -428,8 +430,8 @@ class SettingsDialog(QDialog):
         v.setSpacing(14)
 
         note = QLabel(
-            "AI tools are completely optional. SliCut runs normally without Piper or Faster-Whisper, "
-            "and manual .SRT subtitle import is always available."
+            "AI tools are completely optional. SliCut runs normally without Kokoro, Piper, or Faster-Whisper, "
+            "and manual .SRT subtitle import is always available. Kokoro requires system 'espeak-ng'."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #8A909E; font-size: 12px;")
@@ -449,8 +451,27 @@ class SettingsDialog(QDialog):
         hdr.addWidget(btn_rescan)
         sl.addLayout(hdr)
 
+        rk1 = QHBoxLayout()
+        rk1.addWidget(QLabel("Kokoro TTS Engine (Natural Offline Voiceover):"), 1)
+        self.lbl_kokoro_badge = QLabel("Checking...")
+        self.btn_install_kokoro = QPushButton("Install Kokoro TTS")
+        self.btn_install_kokoro.setObjectName("PrimaryBtn")
+        self.btn_install_kokoro.clicked.connect(lambda: self._install_pkg(["kokoro-onnx", "soundfile"], "Kokoro TTS"))
+        rk1.addWidget(self.lbl_kokoro_badge)
+        rk1.addWidget(self.btn_install_kokoro)
+        sl.addLayout(rk1)
+
+        rk2 = QHBoxLayout()
+        rk2.addWidget(QLabel("Kokoro Voice Models (kokoro-v1.0.onnx + voices-v1.0.bin):"), 1)
+        self.lbl_kokoro_model_badge = QLabel("Checking...")
+        self.btn_dl_kokoro_models = QPushButton("Download Models (~350 MB)")
+        self.btn_dl_kokoro_models.clicked.connect(self._download_kokoro_models)
+        rk2.addWidget(self.lbl_kokoro_model_badge)
+        rk2.addWidget(self.btn_dl_kokoro_models)
+        sl.addLayout(rk2)
+
         r1 = QHBoxLayout()
-        r1.addWidget(QLabel("Piper TTS Engine (Optional Voiceover):"), 1)
+        r1.addWidget(QLabel("Piper TTS Engine (Optional Lightweight Voiceover):"), 1)
         self.lbl_piper_badge = QLabel("Checking...")
         self.btn_install_piper = QPushButton("Install Piper TTS")
         self.btn_install_piper.setObjectName("PrimaryBtn")
@@ -476,7 +497,7 @@ class SettingsDialog(QDialog):
         self.lbl_whisper_badge = QLabel("Checking...")
         self.btn_install_whisper = QPushButton("Install Faster-Whisper")
         self.btn_install_whisper.setObjectName("PrimaryBtn")
-        self.btn_install_whisper.clicked.connect(lambda: self._install_pkg(["faster-whisper"], "Faster-Whisper"))
+        self.btn_install_whisper.clicked.connect(lambda: self._install_pkg(["faster-whisper", "av"], "Faster-Whisper"))
         r3.addWidget(self.lbl_whisper_badge)
         r3.addWidget(self.btn_install_whisper)
         sl.addLayout(r3)
@@ -485,6 +506,16 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         form.setSpacing(12)
+
+        kokoro_row = QHBoxLayout()
+        self.kokoro_dir_edit = QLineEdit(self.settings.data.get("kokoro_model_dir", CONFIG["KOKORO_MODEL_DIR"]))
+        self.kokoro_dir_edit.setMinimumHeight(34)
+        self.kokoro_dir_edit.textChanged.connect(lambda _: self._refresh_ai_status())
+        btn_browse_kokoro = QPushButton("Browse Folder...")
+        btn_browse_kokoro.setMinimumHeight(34)
+        btn_browse_kokoro.clicked.connect(self._browse_kokoro_dir)
+        kokoro_row.addWidget(self.kokoro_dir_edit, 1)
+        kokoro_row.addWidget(btn_browse_kokoro)
 
         bin_row = QHBoxLayout()
         self.piper_bin = QLineEdit(self.settings.data["piper_bin"])
@@ -515,6 +546,7 @@ class SettingsDialog(QDialog):
         self.whisper_combo.addItems(["tiny.en", "base.en", "small.en", "medium.en"])
         self.whisper_combo.setCurrentText(self.settings.data["whisper_model"])
 
+        form.addRow("Kokoro Model Folder:", kokoro_row)
         form.addRow("Piper TTS Executable:", bin_row)
         form.addRow("Active Piper Model (.onnx):", model_row)
         form.addRow("Offline Whisper STT Model:", self.whisper_combo)
@@ -529,9 +561,15 @@ class SettingsDialog(QDialog):
         return w
 
     def _reset_ai_paths(self):
+        self.kokoro_dir_edit.setText(CONFIG["KOKORO_MODEL_DIR"])
         self.piper_bin.setText(CONFIG["DEFAULT_PIPER_BIN"])
         self.piper_model.setText(CONFIG["DEFAULT_PIPER_MODEL"])
         self._refresh_ai_status()
+
+    def _browse_kokoro_dir(self):
+        folder = QFileDialog.getExistingDirectory(self, "Select Kokoro Models Folder", self.kokoro_dir_edit.text())
+        if folder:
+            self.kokoro_dir_edit.setText(folder)
 
     def _browse_piper_bin(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select Piper Executable", "", "All Files (*)")
@@ -548,15 +586,28 @@ class SettingsDialog(QDialog):
 
     def _refresh_ai_status(self):
         probe_data = dict(self.settings.data)
+        probe_data["kokoro_model_dir"] = self.kokoro_dir_edit.text().strip() or CONFIG["KOKORO_MODEL_DIR"]
         probe_data["piper_bin"] = self.piper_bin.text().strip()
         probe_data["piper_model"] = self.piper_model.text().strip()
         env = check_ai_environment(probe_data)
+
+        self._set_badge(self.lbl_kokoro_badge, env.get("kokoro_installed", False))
+        self.btn_install_kokoro.setVisible(not env.get("kokoro_installed", False))
+        self._set_badge(self.lbl_kokoro_model_badge, env.get("kokoro_model_ready", False), "Ready", "Not Downloaded")
+        self.btn_dl_kokoro_models.setVisible(not env.get("kokoro_model_ready", False))
 
         self._set_badge(self.lbl_piper_badge, env["piper_installed"])
         self.btn_install_piper.setVisible(not env["piper_installed"])
         self._set_badge(self.lbl_model_badge, env["piper_model_ready"], "Ready", "Not Downloaded")
         self._set_badge(self.lbl_whisper_badge, env["whisper_installed"])
         self.btn_install_whisper.setVisible(not env["whisper_installed"])
+
+    def _set_ai_buttons_enabled(self, enabled: bool):
+        self.btn_install_kokoro.setEnabled(enabled)
+        self.btn_dl_kokoro_models.setEnabled(enabled)
+        self.btn_install_piper.setEnabled(enabled)
+        self.btn_install_whisper.setEnabled(enabled)
+        self.btn_dl_voice.setEnabled(enabled)
 
     def _install_pkg(self, pkgs: list[str], label: str):
         if self._install_worker and self._install_worker.isRunning():
@@ -575,9 +626,7 @@ class SettingsDialog(QDialog):
             return
         self.ai_log.clear()
         self.ai_log.append(f"Installing {label} ({', '.join(pinned)}) into SliCut's Python environment...")
-        self.btn_install_piper.setEnabled(False)
-        self.btn_install_whisper.setEnabled(False)
-        self.btn_dl_voice.setEnabled(False)
+        self._set_ai_buttons_enabled(False)
 
         self._install_worker = PackageInstallWorker(pinned, label)
         self._install_worker.log_line.connect(self.ai_log.append)
@@ -590,12 +639,39 @@ class SettingsDialog(QDialog):
             return
         voice = self.voice_dl_combo.currentText()
         self.ai_log.clear()
-        self.btn_dl_voice.setEnabled(False)
+        self._set_ai_buttons_enabled(False)
         self._install_worker = PiperVoiceDownloadWorker(voice, CONFIG["VOICES_DIR"])
         self._install_worker.log_line.connect(self.ai_log.append)
         self._install_worker.finished_model.connect(self._on_voice_downloaded)
         self._install_worker.failed.connect(self._on_install_done)
         self._install_worker.start()
+
+    def _download_kokoro_models(self):
+        if self._install_worker and self._install_worker.isRunning():
+            return
+        target_dir = self.kokoro_dir_edit.text().strip() or CONFIG["KOKORO_MODEL_DIR"]
+        reply = QMessageBox.question(
+            self,
+            "Download Kokoro Voice Models?",
+            f"SliCut will download kokoro-v1.0.onnx and voices-v1.0.bin (~350 MB total) into:\n\n"
+            f"  {target_dir}\n\nContinue?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self.ai_log.clear()
+        self.ai_log.append(f"Downloading Kokoro models to {target_dir}...")
+        self._set_ai_buttons_enabled(False)
+        self._install_worker = KokoroModelDownloadWorker(target_dir)
+        self._install_worker.log_line.connect(self.ai_log.append)
+        self._install_worker.finished_dir.connect(self._on_kokoro_models_downloaded)
+        self._install_worker.failed.connect(self._on_install_done)
+        self._install_worker.start()
+
+    def _on_kokoro_models_downloaded(self, model_dir: str):
+        self.kokoro_dir_edit.setText(model_dir)
+        self._on_install_done(f"Kokoro models ready in {model_dir}")
 
     def _on_voice_downloaded(self, model_path: str):
         self.piper_model.setText(model_path)
@@ -604,9 +680,7 @@ class SettingsDialog(QDialog):
 
     def _on_install_done(self, msg: str):
         self.ai_log.append(msg)
-        self.btn_install_piper.setEnabled(True)
-        self.btn_install_whisper.setEnabled(True)
-        self.btn_dl_voice.setEnabled(True)
+        self._set_ai_buttons_enabled(True)
         self._refresh_ai_status()
 
     def _browse_piper_model(self):
@@ -863,6 +937,7 @@ class SettingsDialog(QDialog):
             "autosave_interval_sec": self.autosave_spin.value(),
             "undo_limit": int(self.undo_limit_spin.value()),
             "downloads_dir": self.downloads_dir_edit.text().strip() or CONFIG["DOWNLOADS_DIR"],
+            "kokoro_model_dir": self.kokoro_dir_edit.text().strip() or CONFIG["KOKORO_MODEL_DIR"],
             "piper_bin": self.piper_bin.text().strip(),
             "piper_model": self.piper_model.text().strip(),
             "whisper_model": self.whisper_combo.currentText(),
