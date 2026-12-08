@@ -179,7 +179,7 @@ class TestV3Features(unittest.TestCase):
     def test_default_auto_split_and_logo_exists(self):
         from config import CONFIG
         self.assertTrue(CONFIG["AUTO_SPLIT_AUDIO"])
-        self.assertEqual(CONFIG["APP_VERSION"], "4.2.0")
+        self.assertEqual(CONFIG["APP_VERSION"], "4.2.1")
         self.assertTrue(Path(CONFIG["LOGO_PATH"]).exists())
 
 
@@ -1345,7 +1345,7 @@ class TestV402SettingsShortcutsAndExportPolish(unittest.TestCase):
             get_track_height_px,
         )
 
-        self.assertEqual(CONFIG["APP_VERSION"], "4.2.0")
+        self.assertEqual(CONFIG["APP_VERSION"], "4.2.1")
         self.assertEqual(get_track_height_px("compact"), 42)
         self.assertEqual(get_track_height_px("normal"), 54)
         self.assertEqual(get_track_height_px("tall"), 68)

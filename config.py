@@ -54,7 +54,7 @@ def get_default_vaapi_device(dev_dir: str = "/dev/dri") -> str:
 # ============================================================================
 CONFIG = {
     "APP_NAME": "SliCut",
-    "APP_VERSION": "4.2.0",
+    "APP_VERSION": "4.2.1",
     "KIT_SCHEMA_VERSION": 2,
     "PROJECT_SCHEMA_VERSION": 2,
     "MAX_DIRECT_DOWNLOAD_MB": 250,

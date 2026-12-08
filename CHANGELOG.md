@@ -1,3 +1,16 @@
+## [4.2.1] - 2026-12-08
+### Fixed
+- **Preview Stage Alignment & Stretching:** Locked `MpvGLWidget` geometry directly to the aspect-preserving preview stage, enforced `keepaspect=yes`, normalized non-square SAR (`setsar=1`) during software decoding, and applied video rotation metadata in `probe_media()`.
+- **Preview Quality Drops & Lag:** Replaced per-frame PNG FFmpeg subprocesses with a persistent streaming decoder (`PyAV` multi-threaded `AUTO` with persistent raw-RGB24 FFmpeg pipe fallback), prevented blurry scrub frames from overwriting sharp frames, rendered software frames at full HiDPI (`devicePixelRatioF()`), and fixed multi-track MPV layer sorting.
+- **Playback Reliability:** Isolated MPV seek errors from pause-state toggling, added EOF recovery and automatic rewind when pressing Play at timeline end, synced `play_timer` to project FPS, and removed forced re-seeks on clip selection.
+- **Exporter Bugs:** Fixed `ReverseClipWorker` cutting the wrong segment by moving `-ss`/`-t` before `-i`, fixed speed-changed direct-segment start offsets, eliminated the `frame_queue.put()` deadlock on FFmpeg crash/cancel, fixed concat single-quote escaping, and made audio premix failures report loudly.
+- **Proxy Deadlock:** Switched `ProxyManager` from `stderr=PIPE` to `stderr=DEVNULL` with `-threads 0`.
+
+### Improved
+- **Faster Exports:** Enabled parallel background audio premixing, `-threads 0` across FFmpeg workers, direct RGBA piping with `memoryview`, PyAV reader support, and buffered progress reads.
+- **Expanded GPU Preview FX:** Merged stacked MPV `lavfi` filters into a single graph and added 10 additional static FX to `MPV_NATIVE_FX_IDS`.
+- **Docs & Website:** Refreshed `README.md` with custom SVG action cards and added a GitHub Pages site under `docs/`.
+
 # SliCut Changelog
 
 All notable changes to SliCut are documented in this file, newest first.
