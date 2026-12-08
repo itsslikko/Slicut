@@ -25,7 +25,7 @@
 &nbsp;
 <a href="https://www.youtube.com/@ItsSlikko"><img src="assets/card_videos.svg" alt="Watch Tutorials" width="184" /></a>
 &nbsp;
-<a href="https://github.com/itsslikko/slicut-kits"><img src="assets/card_kits.svg" alt="Creator Kits Store" width="184" /></a>
+<a href="https://itsslikko.github.io/Slicut/kits.html"><img src="assets/card_kits.svg" alt="Creator Kits Store" width="184" /></a>
 &nbsp;
 <a href="https://github.com/itsslikko/Slicut/issues"><img src="assets/card_issues.svg" alt="Report Issues" width="184" /></a>
 

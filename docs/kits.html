@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Creator Kits Store — SliCut</title>
+  <meta name="description" content="Browse and download free CC0-1.0 Creator Kits (.slicutpack) for SliCut: LUTs, transitions, FX stacks, SFX, captions, and themes." />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0D0E12;
+      --surface-2: #16181F;
+      --border: #252832;
+      --text: #F5F6F8;
+      --muted: #9BA1B0;
+      --crimson: #E53935;
+      --crimson-hot: #FF1E1E;
+      --amber: #F59E0B;
+      --green: #10B981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.9);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-wrap {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 900;
+      font-size: 1.15rem;
+      letter-spacing: 3px;
+      color: var(--text);
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
+    .brand span { color: var(--crimson); }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    nav a:hover, nav a.active { color: var(--text); }
+    nav a.active { color: var(--crimson); }
+    .nav-cta {
+      background: var(--crimson);
+      color: #FFFFFF !important;
+      padding: 8px 16px;
+      border-radius: 7px;
+      font-weight: 700;
+      transition: background 0.15s ease;
+    }
+    .nav-cta:hover { background: var(--crimson-hot); }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 64px 24px 44px;
+      background: radial-gradient(ellipse 65% 55% at 50% 0%, rgba(229, 57, 53, 0.18), transparent 72%);
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-inner { max-width: 820px; margin: 0 auto; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+    .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--crimson); }
+    .hero h1 {
+      font-size: clamp(2.1rem, 4.8vw, 3.3rem);
+      font-weight: 900;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .hero h1 span { color: var(--crimson); }
+    .hero p {
+      color: var(--muted);
+      font-size: 1.02rem;
+      max-width: 660px;
+      margin: 0 auto;
+    }
+
+    /* Controls */
+    .store-wrap {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+    }
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    .search-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .search-input {
+      flex: 1 1 320px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 12px 16px;
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .search-input:focus { border-color: var(--crimson); }
+    .search-input::placeholder { color: #6E7485; }
+    .catalog-status {
+      font-size: 0.84rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .filter-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .filter-btn:hover {
+      color: var(--text);
+      border-color: var(--crimson);
+    }
+    .filter-btn.active {
+      background: var(--crimson);
+      color: #FFFFFF;
+      border-color: var(--crimson);
+    }
+
+    /* Grid & Cards */
+    .kits-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 20px;
+    }
+    .kit-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--crimson);
+      border-radius: 12px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .kit-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--crimson);
+    }
+    .kit-card.starter { border-top-color: var(--amber); }
+    .kit-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .kit-title {
+      font-size: 1.12rem;
+      font-weight: 800;
+      line-height: 1.3;
+    }
+    .kit-ver {
+      flex-shrink: 0;
+      font-size: 0.74rem;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .kit-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .kit-meta span strong { color: var(--text); }
+    .kit-desc {
+      font-size: 0.91rem;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    .kit-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .tag-chip {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #C7CCD8;
+      cursor: pointer;
+    }
+    .tag-chip:hover {
+      border-color: var(--crimson);
+      color: #FFFFFF;
+    }
+    .kit-actions {
+      display: flex;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid #1C1E26;
+    }
+    .btn-dl {
+      flex: 1;
+      text-align: center;
+      background: var(--crimson);
+      color: #FFFFFF;
+      padding: 9px 12px;
+      border-radius: 7px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      transition: background 0.14s ease;
+    }
+    .btn-dl:hover { background: var(--crimson-hot); }
+    .btn-sha {
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 9px 11px;
+      border-radius: 7px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .btn-sha:hover {
+      color: var(--text);
+      border-color: var(--crimson);
+    }
+    .btn-sha.copied {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .empty-state {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 48px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      color: var(--muted);
+    }
+
+    /* Info Strip */
+    .info-section {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 0 24px 72px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px;
+    }
+    .info-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 26px;
+    }
+    .info-card h2 {
+      font-size: 1.15rem;
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+    .info-card h2 span { color: var(--crimson); }
+    .info-card ol {
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 0.91rem;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .info-card p {
+      color: var(--muted);
+      font-size: 0.91rem;
+      margin-bottom: 16px;
+    }
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 16px;
+      border-radius: 7px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+    .btn-outline:hover { border-color: var(--crimson); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 36px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .foot-links {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      font-weight: 600;
+    }
+    .foot-links a:hover { color: var(--crimson); }
+
+    @media (max-width: 720px) {
+      nav a:not(.nav-cta):not(.active) { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="nav-wrap">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="SliCut" />
+      SLI<span>CUT</span>
+    </a>
+    <nav>
+      <a href="index.html#features">Features</a>
+      <a href="index.html#export">Export Engine</a>
+      <a href="index.html#install">Install</a>
+      <a class="active" href="kits.html">Creator Kits</a>
+      <a class="nav-cta" href="https://github.com/itsslikko/Slicut/releases">Download</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="pill"><span class="pill-dot"></span> <span id="hero-count">13</span> Free Creator Kits &bull; CC0-1.0</div>
+    <h1>Creator <span>Kits Store</span></h1>
+    <p>
+      Download curated <code>.slicutpack</code> bundles packed with 3D LUTs, luma-matte wipes, FX stacks, SFX, captions, and UI themes — or install them in one click right inside SliCut.
+    </p>
+  </div>
+</section>
+
+<main class="store-wrap">
+  <div class="controls">
+    <div class="search-row">
+      <input id="search-input" class="search-input" type="search" placeholder="Search kits by name, tag, or effect (e.g. anime, LUT, podcast, wipes)..." />
+      <div id="catalog-status" class="catalog-status">Loading live catalog...</div>
+    </div>
+    <div id="filter-pills" class="filter-pills"></div>
+  </div>
+
+  <div id="kits-grid" class="kits-grid"></div>
+</main>
+
+<section class="info-section">
+  <div class="info-card">
+    <h2>Install Inside <span>SliCut</span></h2>
+    <ol>
+      <li><strong>One-Click In-App:</strong> Open SliCut &rarr; click <strong>Kits</strong> on the left rail &rarr; click <strong>Browse Community Kits</strong> to install with automatic SHA-256 verification.</li>
+      <li><strong>Manual Import:</strong> Download any <code>.slicutpack</code> above, then click <strong>Import Kit</strong> inside SliCut's Kits panel.</li>
+    </ol>
+  </div>
+  <div class="info-card">
+    <h2>Submit Your <span>Own Kit</span></h2>
+    <p>
+      Built an FX stack, custom transition pack, LUT collection, or theme? Package it in SliCut's <strong>Kit Builder</strong> and open a Pull Request on <code>slicut-kits</code> to share it with every SliCut user.
+    </p>
+    <a class="btn-outline" href="https://github.com/itsslikko/slicut-kits#how-to-submit-your-kit">Submission Guide on GitHub &rarr;</a>
+  </div>
+</section>
+
+<footer>
+  <div class="foot-links">
+    <a href="index.html">Home</a>
+    <a href="https://github.com/itsslikko/Slicut">GitHub</a>
+    <a href="https://github.com/itsslikko/Slicut/releases">Releases</a>
+    <a href="https://github.com/itsslikko/slicut-kits">Kits Repo</a>
+    <a href="https://www.youtube.com/@ItsSlikko">YouTube (@ItsSlikko)</a>
+  </div>
+  <p>Catalog synced live from <code>itsslikko/slicut-kits</code> &bull; Official kits licensed under CC0-1.0.</p>
+</footer>
+
+<script>
+  const CATALOG_URL = "https://raw.githubusercontent.com/itsslikko/slicut-kits/main/catalog.json";
+  const FALLBACK_KITS = [
+  {
+    "id": "youtube_shorts_kit",
+    "name": "YouTube & Shorts Creator Kit",
+    "author": "SliCut Official",
+    "version": "2.1",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#E53935",
+    "tags": [
+      "youtube",
+      "shorts",
+      "captions",
+      "starter"
+    ],
+    "description": "Official YouTube & Shorts starter kit with punchy captions, motion presets, wipes, SFX, theme, and 9:16 template.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/Slicut/main/starter_kits/youtube_shorts_kit.slicutpack",
+    "sha256": "",
+    "size_bytes": 0
+  },
+  {
+    "id": "gaming_phonk_kit",
+    "name": "Gaming & Phonk Montage Kit",
+    "author": "SliCut Official",
+    "version": "2.1",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#FF1E1E",
+    "tags": [
+      "gaming",
+      "phonk",
+      "montage",
+      "starter"
+    ],
+    "description": "Official Gaming & Phonk starter kit with beat-punch motion presets, impact SFX, slash/glitch wipes, and dark AMOLED theme.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/Slicut/main/starter_kits/gaming_phonk_kit.slicutpack",
+    "sha256": "",
+    "size_bytes": 0
+  },
+  {
+    "id": "cinema_doc_kit",
+    "name": "Cinema & Documentary Kit",
+    "author": "SliCut Official",
+    "version": "2.1",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#D97706",
+    "tags": [
+      "cinema",
+      "documentary",
+      "luts",
+      "starter"
+    ],
+    "description": "Official Cinema & Documentary starter kit with 4 custom .cube 3D LUTs, riser SFX, iris/curtain wipes, and film color presets.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/Slicut/main/starter_kits/cinema_doc_kit.slicutpack",
+    "sha256": "",
+    "size_bytes": 0
+  },
+  {
+    "id": "devlog_tutorial_kit",
+    "name": "Devlog & Tutorial Kit",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#E53935",
+    "tags": [
+      "devlog",
+      "tutorial",
+      "coding",
+      "tech",
+      "sfx"
+    ],
+    "description": "Clean callouts, step badges, UI click/pop SFX, smooth zoom motion presets, voiceover EQ, and a 1080p 60fps tutorial template.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.0/devlog_tutorial_kit.slicutpack",
+    "sha256": "a470cb736010b6603beb8a9629084b2dca46fe7426fa864b0d5881a33f8f4c88",
+    "size_bytes": 59161
+  },
+  {
+    "id": "transitions_wipes_vault",
+    "name": "Transitions & Wipes Vault",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#FF2A2A",
+    "tags": [
+      "transitions",
+      "wipes",
+      "sfx",
+      "montage"
+    ],
+    "description": "10 procedural 512x512 luma-matte wipe transitions paired with 4 crisp whip, riser, slice, and sweep SFX.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.0/transitions_wipes_vault.slicutpack",
+    "sha256": "809f14437476804b0e900d8203c35df9621f54c06131f41f6b46f70928db0334",
+    "size_bytes": 391060
+  },
+  {
+    "id": "desaturated_cinema_lut_pack",
+    "name": "Desaturated Cinema LUT Pack",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#D97706",
+    "tags": [
+      "cinema",
+      "luts",
+      "color-grading",
+      "desaturated",
+      "film"
+    ],
+    "description": "6 custom 17x17x17 .cube 3D LUTs (Steel Desaturated, Dusty Amber 2049, Crimson Noir, Bleach Bypass, Matte Silver B&W, Warm Tungsten) plus film grain, vignette, letterbox, and 24fps template.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.0/desaturated_cinema_lut_pack.slicutpack",
+    "sha256": "68b01ad0515039c2f4c2f1507ef2d5e1b0efe3e9576c43f6bdcd0d5f5ac6ba14",
+    "size_bytes": 304347
+  },
+  {
+    "id": "slicut_themes_pack",
+    "name": "SliCut Studio Themes Pack",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "schema_version": 2,
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#8B5CF6",
+    "tags": [
+      "themes",
+      "ui",
+      "amoled",
+      "dark",
+      "studio"
+    ],
+    "description": "6 studio-tuned UI themes: AMOLED Crimson, Midnight Cobalt, Cyber Violet, Studio Charcoal & Amber, Emerald Terminal, and Minimal Monochrome.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.1/slicut_themes_pack.slicutpack",
+    "sha256": "76738fcb0ae62bd0a90fade12094bf1db249a7c57709929674499722bc1fc457",
+    "size_bytes": 53116
+  },
+  {
+    "id": "voice_podcast_audio_pack",
+    "name": "Voice & Podcast Audio Pack",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "schema_version": 2,
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#3B82F6",
+    "tags": [
+      "audio",
+      "podcast",
+      "voiceover",
+      "commentary",
+      "sfx"
+    ],
+    "description": "6 broadcast voice Audio FX chains, 4 clean podcast SFX, speaker lower-thirds, and solo/interview project templates.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.1/voice_podcast_audio_pack.slicutpack",
+    "sha256": "8035d8f5c7e17e5f8121e7e8d62152023cbc02bbb62a53fe6a4aaca697aedb4c",
+    "size_bytes": 377810
+  },
+  {
+    "id": "anime_high_energy_pack",
+    "name": "Anime & High-Energy Edit Pack",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "schema_version": 2,
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#EF4444",
+    "tags": [
+      "anime",
+      "amv",
+      "montage",
+      "shorts",
+      "fx",
+      "sfx"
+    ],
+    "description": "High-impact beat-flash & RGB split FX stacks, whip-zoom motion presets, bold captions, 5 impact SFX, 4 kinetic wipes, and a 60fps Shorts template.",
+    "download_url": "https://github.com/itsslikko/slicut-kits/releases/download/kits-v1.1/anime_high_energy_pack.slicutpack",
+    "sha256": "4d02967250dae45066f2da67aae03bbcdf00d46cc1994a0d7a012ef60a8596db",
+    "size_bytes": 603435
+  },
+  {
+    "id": "documentary_kit",
+    "name": "Documentary Creator Kit",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#C62828",
+    "tags": [
+      "documentary",
+      "archival",
+      "storytelling",
+      "essay",
+      "cinematic"
+    ],
+    "description": "Archival color grades, 16mm grain FX, Ken Burns motion curves, documentary VO chains, evidence callouts & SFX.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/slicut-kits/main/packs/documentary_kit.slicutpack",
+    "sha256": "5dc45d3e42233540c806f0deb82e49563671e5d0cab665a195aabc5bb8e15147",
+    "size_bytes": 292779
+  },
+  {
+    "id": "tech_review_unboxing_kit",
+    "name": "Tech Review & Unboxing Kit",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#E53935",
+    "tags": [
+      "tech",
+      "unboxing",
+      "review",
+      "hardware",
+      "minimal"
+    ],
+    "description": "Clean studio grades, macro sharpen FX, spec callout mographs, smooth slide-in motion, desk mic polish & crisp UI SFX.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/slicut-kits/main/packs/tech_review_unboxing_kit.slicutpack",
+    "sha256": "5404d0ed1ac285ebb590cbdbbfd8b83f96e7fbc94faa1bd0c545c1b8ef1d4001",
+    "size_bytes": 140911
+  },
+  {
+    "id": "anime_manga_edit_kit",
+    "name": "Anime & Manga Edit Kit",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#FF1744",
+    "tags": [
+      "anime",
+      "manga",
+      "amv",
+      "edit",
+      "impact"
+    ],
+    "description": "High-contrast manga ink grades, beat-pulse impact FX, katana slash wipes, slam zoom motion & heavy anime SFX.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/slicut-kits/main/packs/anime_manga_edit_kit.slicutpack",
+    "sha256": "bb2fa7cbeb0517e396090f657c9363b053a880a24d127974dd2fc09f2216c247",
+    "size_bytes": 329789
+  },
+  {
+    "id": "stream_highlights_kit",
+    "name": "Stream Highlights Kit",
+    "author": "SliCut Official",
+    "version": "1.0",
+    "min_slicut_version": "3.9.0",
+    "license": "CC0-1.0",
+    "color": "#D50000",
+    "tags": [
+      "stream",
+      "gaming",
+      "highlights",
+      "vod",
+      "shorts"
+    ],
+    "description": "Punchy gaming grades, HUD scanline wipes, facecam punch-in zooms, stream voice leveler, word-pop captions & reaction SFX.",
+    "download_url": "https://raw.githubusercontent.com/itsslikko/slicut-kits/main/packs/stream_highlights_kit.slicutpack",
+    "sha256": "71e973ffea5f28c62e99b228d09653ece359e5c28bfc9910bd138f5607c37c9f",
+    "size_bytes": 176626
+  }
+];
+
+  const CATEGORIES = [
+    { id: "all", label: "All Kits" },
+    { id: "starter", label: "Starter" },
+    { id: "shorts", label: "Shorts & YouTube" },
+    { id: "gaming", label: "Gaming & Stream" },
+    { id: "cinema", label: "Cinema & LUTs" },
+    { id: "anime", label: "Anime & AMV" },
+    { id: "audio", label: "Audio & Podcast" },
+    { id: "transitions", label: "Transitions" },
+    { id: "themes", label: "Themes" },
+    { id: "tech", label: "Tech & Devlog" }
+  ];
+
+  let allKits = FALLBACK_KITS.slice();
+  let activeCategory = "all";
+  let searchQuery = "";
+
+  function formatBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (!b || b <= 0) return "Bundled Starter";
+    if (b < 1024) return b + " B";
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB";
+    return (b / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function escHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function matchesCategory(kit, cat) {
+    if (cat === "all") return true;
+    const tags = (kit.tags || []).map(t => String(t).toLowerCase());
+    if (cat === "shorts") return tags.includes("shorts") || tags.includes("youtube");
+    if (cat === "gaming") return tags.includes("gaming") || tags.includes("stream") || tags.includes("phonk");
+    if (cat === "cinema") return tags.includes("cinema") || tags.includes("luts") || tags.includes("documentary");
+    if (cat === "anime") return tags.includes("anime") || tags.includes("amv") || tags.includes("manga");
+    if (cat === "audio") return tags.includes("audio") || tags.includes("podcast") || tags.includes("voiceover");
+    if (cat === "tech") return tags.includes("tech") || tags.includes("devlog") || tags.includes("tutorial");
+    return tags.includes(cat);
+  }
+
+  function renderFilters() {
+    const host = document.getElementById("filter-pills");
+    host.innerHTML = CATEGORIES.map(c =>
+      `<button class="filter-btn ${activeCategory === c.id ? "active" : ""}" data-cat="${c.id}">${c.label}</button>`
+    ).join("");
+    host.querySelectorAll(".filter-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeCategory = btn.dataset.cat;
+        renderFilters();
+        renderKits();
+      });
+    });
+  }
+
+  function renderKits() {
+    const grid = document.getElementById("kits-grid");
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = allKits.filter(kit => {
+      if (!matchesCategory(kit, activeCategory)) return false;
+      if (!q) return true;
+      const hay = [kit.name, kit.description, kit.author, ...(kit.tags || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+
+    document.getElementById("hero-count").textContent = String(allKits.length);
+    document.getElementById("catalog-status").textContent =
+      `Showing ${filtered.length} of ${allKits.length} kit${allKits.length === 1 ? "" : "s"}`;
+
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="empty-state">No kits match your filter. Try clearing the search or switching back to <strong>All Kits</strong>.</div>`;
+      return;
+    }
+
+    grid.innerHTML = filtered.map(kit => {
+      const isStarter = (kit.tags || []).includes("starter");
+      const sha = String(kit.sha256 || "").trim();
+      const tagsHtml = (kit.tags || []).slice(0, 6).map(t =>
+        `<span class="tag-chip" data-tag="${escHtml(t)}">#${escHtml(t)}</span>`
+      ).join("");
+      const shaBtn = sha
+        ? `<button class="btn-sha" data-sha="${escHtml(sha)}" title="Copy SHA-256 checksum">SHA-256</button>`
+        : "";
+      return `
+        <article class="kit-card ${isStarter ? "starter" : ""}">
+          <div>
+            <div class="kit-top">
+              <h3 class="kit-title">${escHtml(kit.name)}</h3>
+              <span class="kit-ver">v${escHtml(kit.version || "1.0")}</span>
+            </div>
+            <div class="kit-meta">
+              <span>By <strong>${escHtml(kit.author || "Community")}</strong></span>
+              <span>&bull;</span>
+              <span>${formatBytes(kit.size_bytes)}</span>
+              <span>&bull;</span>
+              <span>${escHtml(kit.license || "CC0-1.0")}</span>
+            </div>
+            <p class="kit-desc">${escHtml(kit.description)}</p>
+            <div class="kit-tags">${tagsHtml}</div>
+          </div>
+          <div class="kit-actions">
+            <a class="btn-dl" href="${escHtml(kit.download_url)}" download>Download .slicutpack</a>
+            ${shaBtn}
+          </div>
+        </article>
+      `;
+    }).join("");
+
+    grid.querySelectorAll(".tag-chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        const tag = chip.dataset.tag || "";
+        document.getElementById("search-input").value = tag;
+        searchQuery = tag;
+        activeCategory = "all";
+        renderFilters();
+        renderKits();
+      });
+    });
+
+    grid.querySelectorAll(".btn-sha").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.sha);
+          btn.textContent = "Copied!";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = "SHA-256";
+            btn.classList.remove("copied");
+          }, 1800);
+        } catch (_e) {
+          window.prompt("SHA-256 Checksum:", btn.dataset.sha);
+        }
+      });
+    });
+  }
+
+  document.getElementById("search-input").addEventListener("input", e => {
+    searchQuery = e.target.value;
+    renderKits();
+  });
+
+  renderFilters();
+  renderKits();
+
+  // Fetch live catalog.json so new kits appear automatically
+  fetch(CATALOG_URL, { cache: "no-store" })
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data && Array.isArray(data.kits) && data.kits.length > 0) {
+        allKits = data.kits;
+        renderKits();
+      }
+    })
+    .catch(() => {});
+</script>
+
+</body>
+</html>
