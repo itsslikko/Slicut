@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SliCut — Fast, Offline Linux Video Editor</title>
+  <meta name="description" content="SliCut is a free, open-source Linux desktop video editor built with PySide6, libmpv, and FFmpeg — featuring hardware-accelerated preview and 4-tier GPU export." />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0D0E12;
+      --surface-2: #16181F;
+      --border: #252832;
+      --text: #F5F6F8;
+      --muted: #9BA1B0;
+      --crimson: #E53935;
+      --crimson-hot: #FF1E1E;
+      --amber: #F59E0B;
+      --green: #10B981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 900;
+      font-size: 1.15rem;
+      letter-spacing: 3px;
+      color: var(--text);
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
+    .brand span { color: var(--crimson); }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    nav a:hover { color: var(--text); }
+    .nav-cta {
+      background: var(--crimson);
+      color: #FFFFFF !important;
+      padding: 8px 16px;
+      border-radius: 7px;
+      font-weight: 700;
+      transition: background 0.15s ease;
+    }
+    .nav-cta:hover { background: var(--crimson-hot); }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      text-align: center;
+      padding: 84px 24px 64px;
+      background: radial-gradient(ellipse 70% 50% at 50% 0%, rgba(229, 57, 53, 0.18), transparent 70%);
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-inner { max-width: 1020px; margin: 0 auto; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+    .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--crimson); }
+    .hero h1 {
+      font-size: clamp(2.6rem, 6vw, 4.4rem);
+      font-weight: 900;
+      letter-spacing: 6px;
+      line-height: 1.05;
+      margin-bottom: 16px;
+    }
+    .hero-sub {
+      font-size: clamp(1.05rem, 2vw, 1.3rem);
+      color: var(--muted);
+      max-width: 720px;
+      margin: 0 auto 32px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 48px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 26px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.96rem;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary { background: var(--crimson); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--crimson-hot); }
+    .btn-ghost {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-ghost:hover { border-color: var(--crimson); }
+    .hero-shot {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(229, 57, 53, 0.15);
+    }
+
+    /* Sections */
+    section {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 76px 24px;
+    }
+    .sec-head {
+      text-align: center;
+      margin-bottom: 48px;
+    }
+    .sec-head h2 {
+      font-size: clamp(1.7rem, 3.2vw, 2.3rem);
+      font-weight: 900;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .sec-head h2 span { color: var(--crimson); }
+    .sec-head p {
+      color: var(--muted);
+      max-width: 660px;
+      margin: 0 auto;
+    }
+
+    /* Feature Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 26px;
+      transition: border-color 0.15s ease;
+    }
+    .card:hover { border-color: var(--crimson); }
+    .card-tag {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      color: var(--crimson);
+      margin-bottom: 10px;
+    }
+    .card h3 {
+      font-size: 1.15rem;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    .card p {
+      color: var(--muted);
+      font-size: 0.93rem;
+    }
+
+    /* 4-Tier Export Strip */
+    .tiers {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+    }
+    .tier {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--crimson);
+      border-radius: 10px;
+      padding: 22px;
+    }
+    .tier-num {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--crimson);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .tier h3 { font-size: 1.05rem; margin: 6px 0 8px; }
+    .tier p { font-size: 0.88rem; color: var(--muted); }
+
+    /* Install Box */
+    .install-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px;
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--crimson);
+      color: #FFFFFF;
+      border-color: var(--crimson);
+    }
+    pre {
+      background: #050507;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: "JetBrains Mono", "Fira Code", monospace;
+      font-size: 0.86rem;
+      color: #ECEEF2;
+      margin-bottom: 16px;
+    }
+    .install-note { font-size: 0.86rem; color: var(--muted); }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 36px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .foot-links {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      font-weight: 600;
+    }
+    .foot-links a:hover { color: var(--crimson); }
+
+    @media (max-width: 720px) {
+      nav a:not(.nav-cta) { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="nav-wrap">
+    <a class="brand" href="#">
+      <img src="assets/logo.png" alt="SliCut" />
+      SLI<span>CUT</span>
+    </a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#export">Export Engine</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/itsslikko/slicut-kits">Creator Kits</a>
+      <a class="nav-cta" href="https://github.com/itsslikko/Slicut/releases">Download</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="pill"><span class="pill-dot"></span> Free &amp; Open-Source Linux Video Editor</div>
+    <h1>SLICUT</h1>
+    <p class="hero-sub">
+      Fast, offline-first nonlinear editing built with PySide6, libmpv, and FFmpeg — engineered for crisp hardware preview and blazing 4-tier GPU exports even on 8 GB RAM laptops.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="https://github.com/itsslikko/Slicut/releases">Download Latest Release</a>
+      <a class="btn btn-ghost" href="https://github.com/itsslikko/Slicut">View Source on GitHub</a>
+      <a class="btn btn-ghost" href="https://www.youtube.com/@ItsSlikko">Tutorials (@ItsSlikko)</a>
+    </div>
+    <img class="hero-shot" src="assets/screenshot.png" alt="SliCut Interface Preview" />
+  </div>
+</section>
+
+<section id="features">
+  <div class="sec-head">
+    <h2>Built for <span>Speed &amp; Creators</span></h2>
+    <p>No subscriptions, no cloud lock-in, no bloated timelines. Everything you need to cut, grade, animate, and ship videos on Linux.</p>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <span class="card-tag">Playback</span>
+      <h3>Hardware OpenGL Preview</h3>
+      <p>Stage-locked libmpv OpenGL viewport with PipeWire audio-clock slaving (up to 10 audio tracks), native GPU lavfi filters, and a persistent PyAV / raw-pipe software fallback.</p>
+    </div>
+    <div class="card">
+      <span class="card-tag">Effects &amp; Motion</span>
+      <h3>62 Video FX &amp; 58 Transitions</h3>
+      <p>Stackable video and audio FX, custom luma-matte transitions, 14 animated caption presets, 10 motion graphics, Bezier keyframes, chroma key, and 2D bone rigging.</p>
+    </div>
+    <div class="card">
+      <span class="card-tag">Color</span>
+      <h3>Color Grading &amp; 3D LUTs</h3>
+      <p>Per-clip or global exposure, contrast, saturation, temperature, gamma, and <code>.cube</code> 3D LUT support with real-time preview and GPU procamp export.</p>
+    </div>
+    <div class="card">
+      <span class="card-tag">Extensibility</span>
+      <h3>Creator Kits (.slicutpack)</h3>
+      <p>Install curated FX recipes, LUTs, fonts, SFX, and transitions in one click from the built-in Community Kits Browser, or bundle your own with Kit Builder.</p>
+    </div>
+    <div class="card">
+      <span class="card-tag">Offline AI</span>
+      <h3>Local Voiceover &amp; Captions</h3>
+      <p>Optional on-demand Kokoro-ONNX &amp; Piper TTS voiceovers plus Faster-Whisper auto-captions — 100% local, version-pinned, and zero cloud API keys.</p>
+    </div>
+    <div class="card">
+      <span class="card-tag">Reliability</span>
+      <h3>Atomic Saves &amp; Crash Recovery</h3>
+      <p>Atomic JSON project writes with <code>.bak</code> backups, timed autosave recovery, missing-media relinking, and export pre-flight disk checks.</p>
+    </div>
+  </div>
+</section>
+
+<section id="export" style="border-top: 1px solid var(--border);">
+  <div class="sec-head">
+    <h2>4-Tier Hybrid <span>GPU Export</span></h2>
+    <p>Instead of pushing every frame through Python, SliCut splits your timeline into exact segments and runs parallel audio premixing so your CPU and GPU stay saturated.</p>
+  </div>
+  <div class="tiers">
+    <div class="tier">
+      <div class="tier-num">Tier 1</div>
+      <h3>Pure-GPU VRAM</h3>
+      <p>Zero-copy Intel/AMD VAAPI and NVIDIA CUDA decode → scale → procamp/sharpness → hardware H.264 encode.</p>
+    </div>
+    <div class="tier">
+      <div class="tier-num">Tier 2</div>
+      <h3>Native C FFmpeg</h3>
+      <p>Crop, aspect padding, temperature/gamma grading, and static pixel FX processed directly in C before GPU encode.</p>
+    </div>
+    <div class="tier">
+      <div class="tier-num">Tier 3</div>
+      <h3>Baked Static Overlays</h3>
+      <p>Static titles, watermarks, shapes, and images rendered once to PNG and composited natively in FFmpeg.</p>
+    </div>
+    <div class="tier">
+      <div class="tier-num">Tier 4</div>
+      <h3>Unified Compositor</h3>
+      <p>Direct RGBA piping for animated captions, 2D bone rigs, Particle Rain, transitions, and 3D LUTs with lossless concat.</p>
+    </div>
+  </div>
+</section>
+
+<section id="install" style="border-top: 1px solid var(--border);">
+  <div class="sec-head">
+    <h2>Install on <span>Linux</span></h2>
+    <p>Install the system libraries for your distro, clone the repository, and run <code>./run.sh</code>.</p>
+  </div>
+  <div class="install-box">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="setDistro('fedora', this)">Fedora</button>
+      <button class="tab-btn" onclick="setDistro('ubuntu', this)">Ubuntu / Debian</button>
+      <button class="tab-btn" onclick="setDistro('arch', this)">Arch Linux</button>
+    </div>
+    <pre id="distro-cmd">sudo dnf install ffmpeg mpv-libs mpv-devel intel-media-driver libva-utils espeak-ng</pre>
+    <pre>git clone https://github.com/itsslikko/Slicut.git
+cd Slicut
+chmod +x run.sh install_desktop_icon.sh
+./run.sh</pre>
+    <p class="install-note">
+      <code>run.sh</code> automatically sets up a local Python virtual environment (preferring Python 3.13) and installs dependencies. Run <code>./install_desktop_icon.sh</code> to add SliCut to your desktop app menu.
+    </p>
+  </div>
+</section>
+
+<footer>
+  <div class="foot-links">
+    <a href="https://github.com/itsslikko/Slicut">GitHub</a>
+    <a href="https://github.com/itsslikko/Slicut/releases">Releases</a>
+    <a href="https://github.com/itsslikko/slicut-kits">Creator Kits</a>
+    <a href="https://github.com/itsslikko/Slicut/issues">Report a Bug</a>
+    <a href="https://www.youtube.com/@ItsSlikko">YouTube (@ItsSlikko)</a>
+  </div>
+  <p>SliCut is open-source software licensed under the MIT License. Bundled starter kit assets are CC0-1.0.</p>
+</footer>
+
+<script>
+  const cmds = {
+    fedora: "sudo dnf install ffmpeg mpv-libs mpv-devel intel-media-driver libva-utils espeak-ng",
+    ubuntu: "sudo apt install ffmpeg libmpv2 libmpv-dev intel-media-va-driver vainfo espeak-ng",
+    arch: "sudo pacman -S ffmpeg mpv intel-media-driver libva-utils espeak-ng"
+  };
+  function setDistro(key, btn) {
+    document.getElementById("distro-cmd").textContent = cmds[key];
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+  }
+</script>
+
+</body>
+</html>

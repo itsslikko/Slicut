@@ -39,7 +39,7 @@ class PlaybackController:
         ]
         if not cands:
             return None
-        cands.sort(key=lambda c: c.track_index)
+        cands.sort(key=lambda c: c.track_index, reverse=True)
         return cands[0]
 
     def find_active_audio_clips_at(self, t: float) -> list:
@@ -151,6 +151,11 @@ class PlaybackController:
         w = self.win
         w.is_playing = not w.is_playing
         if w.is_playing:
+            project_end = max([c.start_sec + c.duration_sec for c in w.timeline.canvas.clips], default=0.0)
+            if project_end > 0.0 and w.timeline.canvas.playhead_sec >= project_end - 0.04:
+                w.timeline.canvas.playhead_sec = 0.0
+                w.lbl_timecode.setText(self.format_tc(0.0))
+                w.timeline.canvas.update_playhead_only()
             w._last_tick_mono = time.monotonic()
             w.btn_play.setIcon(get_icon("pause", "#FFFFFF", 18))
             w.preview.set_interactive_preview(False)
@@ -214,9 +219,9 @@ class PlaybackController:
             w.audio_player.tick_clips(aclips, t, shuttle_rate=w.shuttle_rate)
             if abs(w.shuttle_rate - 1.0) < 0.01:
                 aud_t = w.audio_player.get_master_clock_sec(aclips)
-                if aud_t is not None:
+                if aud_t is not None and aud_t >= 0.0:
                     diff = aud_t - w.timeline.canvas.playhead_sec
-                    if 0.015 < abs(diff) < 0.35:
+                    if 0.02 < abs(diff) < 0.30 and diff > -0.15:
                         w.timeline.canvas.playhead_sec = max(0.0, w.timeline.canvas.playhead_sec + diff * 0.25)
                         w.lbl_timecode.setText(self.format_tc(w.timeline.canvas.playhead_sec))
 

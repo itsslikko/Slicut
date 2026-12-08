@@ -41,7 +41,7 @@ def build_proxy_ffmpeg_cmd(
     """Builds a lightweight low-latency scrubbing proxy FFmpeg command (small GOP -g 15 for instant seeks)."""
     th = max(240, min(1080, int(target_height)))
     th -= th % 2
-    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "2"]
+    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "0"]
 
     if encoder_kind == "vaapi" and vaapi_device:
         cmd += [
@@ -169,7 +169,7 @@ class ProxyManager(QObject):
                     if self._stop_flag:
                         break
                     cmd = build_proxy_ffmpeg_cmd(fp, str(tmp_p), target_height=th, encoder_kind=ek, vaapi_device=vd)
-                    self._active_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    self._active_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     rc = self._active_proc.wait()
                     self._active_proc = None
                     if rc == 0 and tmp_p.exists() and tmp_p.stat().st_size > 1000:
@@ -198,8 +198,9 @@ class ProxyManager(QObject):
             try:
                 proc.terminate()
                 proc.wait(timeout=1.0)
-            except Exception:
+            except Exception as exc:
+                _log.debug("Proxy terminate fallback to kill: %s", exc)
                 try:
                     proc.kill()
-                except Exception:
-                    pass
+                except Exception as kill_exc:
+                    _log.debug("Proxy kill note: %s", kill_exc)

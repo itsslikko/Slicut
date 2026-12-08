@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="148" viewBox="0 0 188 148" role="img" aria-label="Report Issues">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141418"/>
+      <stop offset="100%" stop-color="#070709"/>
+    </linearGradient>
+    <linearGradient id="topBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="184" height="144" rx="14" fill="url(#bg)" stroke="#262830" stroke-width="1.5"/>
+  <rect x="2" y="2" width="184" height="5" rx="2.5" fill="url(#topBar)"/>
+  <g transform="translate(74, 24)" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="20" cy="19" r="13"/><line x1="20" y1="12" x2="20" y2="20"/><circle cx="20" cy="25" r="1.2" fill="#10B981"/>
+  </g>
+  <text x="94" y="88" text-anchor="middle" fill="#FFFFFF" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="800" letter-spacing="0.4">Report</text>
+  <text x="94" y="109" text-anchor="middle" fill="#FFFFFF" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="800" letter-spacing="0.4">Issues</text>
+  <text x="94" y="130" text-anchor="middle" fill="#9CA3AF" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Bugs &amp; Feedback</text>
+</svg>

@@ -47,6 +47,55 @@ def _pick_temp_root(need_bytes: int):
         pass
     return None
 
+def _concat_escape(path: str | Path) -> str:
+    """Escapes single quotes for FFmpeg concat demuxer list files."""
+    return str(path).replace("'", "'\\''")
+
+
+def _run_cancellable_ffmpeg(cmd: list[str], cancel_check=None) -> tuple[int, str]:
+    """Runs an FFmpeg subprocess with async stderr capture that terminates promptly if cancelled."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    err_chunks: list[bytes] = []
+
+    def _read_err():
+        try:
+            if proc.stderr:
+                data = proc.stderr.read()
+                if data:
+                    err_chunks.append(data)
+        except OSError as exc:
+            _log.debug("cancellable ffmpeg stderr read note: %s", exc)
+
+    t_err = threading.Thread(target=_read_err, daemon=True)
+    t_err.start()
+    try:
+        while proc.poll() is None:
+            if cancel_check and cancel_check():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1.0)
+                except Exception as exc:
+                    _log.debug("cancellable ffmpeg terminate fallback: %s", exc)
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception as kill_exc:
+                        _log.debug("cancellable ffmpeg kill note: %s", kill_exc)
+                t_err.join(timeout=1.0)
+                return -1, "Cancelled"
+            time.sleep(0.08)
+        rc = proc.wait()
+        t_err.join(timeout=2.0)
+        err_text = b"".join(err_chunks).decode("utf-8", errors="replace")
+        return rc, err_text
+    finally:
+        if proc.stderr:
+            try:
+                proc.stderr.close()
+            except OSError as exc:
+                _log.debug("cancellable ffmpeg stderr close note: %s", exc)
+
+
 EXPORT_PRESETS = [
     {"id": "project_mp4", "label": "Project Default (H.264 MP4)", "ext": ".mp4", "width": 0, "height": 0, "fps": 0, "audio_only": False, "alpha": False},
     {"id": "youtube_1080p", "label": "YouTube 1080p Full HD (1920x1080 MP4)", "ext": ".mp4", "width": 1920, "height": 1080, "fps": 0, "audio_only": False, "alpha": False},
@@ -839,6 +888,7 @@ def _prepare_reversed_video_file(
     out_h: int,
     tmp_dir: Path,
     clip_id: str,
+    cancel_check=None,
 ) -> str | None:
     """Safely pre-renders a reversed video segment in small RAM-safe chunks to a temporary MP4."""
     src_dur = max(0.2, min(float(src_dur), MAX_SAFE_REVERSE_SEC))
@@ -855,7 +905,7 @@ def _prepare_reversed_video_file(
         c_out = tmp_dir / f"rev_{clip_id}_c{idx:03d}.mp4"
         cmd = [
             "ffmpeg", "-y", "-v", "error",
-            "-threads", "2",
+            "-threads", "0",
             "-ss", f"{c_start:.3f}",
             "-t", f"{c_dur:.3f}",
             "-i", filepath,
@@ -865,9 +915,9 @@ def _prepare_reversed_video_file(
             "-pix_fmt", "yuv420p",
             str(c_out),
         ]
-        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if proc.returncode != 0 or not c_out.exists():
-            _log.warning("Chunked reverse failed for %s: %s", clip_id, proc.stderr.decode("utf-8", errors="ignore")[-300:])
+        rc, err_txt = _run_cancellable_ffmpeg(cmd, cancel_check=cancel_check)
+        if rc != 0 or not c_out.exists():
+            _log.warning("Chunked reverse failed for %s: %s", clip_id, err_txt[-300:])
             return None
         chunk_files.append(c_out)
         offset += c_dur
@@ -883,8 +933,7 @@ def _prepare_reversed_video_file(
     list_file = tmp_dir / f"rev_{clip_id}_list.txt"
     with open(list_file, "w", encoding="utf-8") as fh:
         for cf in reversed(chunk_files):
-            safe_p = str(cf).replace("'", "'\\''")
-            fh.write(f"file '{safe_p}'\n")
+            fh.write(f"file '{_concat_escape(cf)}'\n")
     cat = subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(final_rev)],
         stdout=subprocess.DEVNULL,
@@ -905,6 +954,13 @@ def _premix_audio_tracks(
 ) -> str | None:
     """Pre-mixes all active audio clips into a single 48kHz stereo WAV in RAM-safe batches.
     Fixes mono/stereo sample-rate mismatches, honors cubic preview volume, fades, and echo tails."""
+    def _run_cmd(cmd: list[str]) -> tuple[int, str]:
+        helper = globals().get("_run_cancellable_ffmpeg")
+        if callable(helper):
+            return helper(cmd, cancel_check=cancel_check)
+        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        return proc.returncode, proc.stderr.decode("utf-8", errors="replace")
+
     valid_clips = [c for c in audio_clips if c.filepath and Path(c.filepath).exists()]
     if not valid_clips:
         return None
@@ -918,7 +974,7 @@ def _premix_audio_tracks(
         batch = valid_clips[b_idx : b_idx + batch_size]
         b_out = tmp_dir / f"amix_batch_{b_idx // batch_size:03d}.wav"
         cmd = [
-            "ffmpeg", "-y", "-v", "error", "-threads", "2",
+            "ffmpeg", "-y", "-v", "error", "-threads", "0",
             "-f", "lavfi", "-t", f"{total_dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
         ]
         fgraphs = ["[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo[base]"]
@@ -950,20 +1006,22 @@ def _premix_audio_tracks(
             "-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le",
             str(b_out),
         ]
-        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if proc.returncode != 0 or not b_out.exists():
-            err_msg = proc.stderr.decode("utf-8", errors="replace")[-500:]
+        rc, err_txt = _run_cmd(cmd)
+        if cancel_check and cancel_check():
+            return None
+        if rc != 0 or not b_out.exists():
+            err_msg = err_txt[-500:]
             _log.warning("Audio batch %d premix failed: %s", b_idx // batch_size, err_msg)
             if log_cb:
-                log_cb(f"Audio premix warning (batch {b_idx // batch_size + 1}): {err_msg}")
-            continue
+                log_cb(f"Audio premix failed (batch {b_idx // batch_size + 1}): {err_msg}")
+            raise RuntimeError(f"Audio premix failed (batch {b_idx // batch_size + 1}): {err_msg}")
         batch_wavs.append(b_out)
 
     if not batch_wavs:
         return None
 
     final_wav = tmp_dir / "mixed_audio_final.wav"
-    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "2"]
+    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "0"]
     for bw in batch_wavs:
         cmd += ["-i", str(bw)]
 
@@ -982,15 +1040,17 @@ def _premix_audio_tracks(
         "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
         str(final_wav),
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if proc.returncode == 0 and final_wav.exists():
+    rc, err_txt = _run_cmd(cmd)
+    if cancel_check and cancel_check():
+        return None
+    if rc == 0 and final_wav.exists():
         return str(final_wav)
-    return None
+    raise RuntimeError(f"Final audio mix failed: {err_txt[-400:]}")
 
 
 class _SequentialVideoReader:
-    """Streams sequential RGB24 frames from a video file via a single low-RAM FFmpeg pipe.
-    Uses Intel VAAPI hardware decoding when available, with transparent CPU fallback."""
+    """Streams sequential RGBA8888 frames via PyAV (in-process) or a multi-threaded FFmpeg pipe.
+    Uses RGBA8888 directly so CompositorExportWorker avoids per-frame RGB24 format conversions."""
     def __init__(
         self,
         filepath: str,
@@ -1009,32 +1069,54 @@ class _SequentialVideoReader:
         self.out_h = max(2, int(out_h) - (int(out_h) % 2))
         self.vaapi_device = vaapi_device if (vaapi_device and Path(vaapi_device).exists()) else None
         self._use_hwaccel = bool(self.vaapi_device)
-        self.frame_bytes = self.out_w * self.out_h * 3  # RGB24 = 25% less pipe bandwidth than RGBA
+        self.frame_bytes = self.out_w * self.out_h * 4
         self._proc = None
+        self._av_container = None
+        self._av_stream = None
+        self._av_iter = None
+        self._av_last_pts = -1e9
         self._next_idx = 0
         self._last_img: QImage | None = None
         self.last_used_frame = 0
-        self._start_pipe(self.start_sec)
+        if not self._try_open_pyav():
+            self._start_pipe(self.start_sec)
+
+    def _try_open_pyav(self) -> bool:
+        try:
+            import av as _av
+            container = _av.open(self.filepath)
+            stream = next((s for s in container.streams if s.type == "video"), None)
+            if stream is None:
+                container.close()
+                return False
+            stream.thread_type = "AUTO"
+            self._av_container = container
+            self._av_stream = stream
+            self._av_iter = None
+            self._av_last_pts = -1e9
+            return True
+        except Exception as exc:
+            _log.debug("Export PyAV reader fallback to FFmpeg pipe (%s): %s", self.filepath, exc)
+            self._av_container = None
+            self._av_stream = None
+            return False
 
     def _start_pipe(self, seek_sec: float):
         self.close()
         seek_sec = max(0.0, float(seek_sec))
         self.start_sec = seek_sec
-        cmd = ["ffmpeg", "-v", "error", "-threads", "2"]
+        cmd = ["ffmpeg", "-v", "error", "-threads", "0"]
         if self._use_hwaccel and self.vaapi_device:
             cmd += ["-hwaccel", "vaapi", "-hwaccel_device", self.vaapi_device]
-        # Hybrid fast + frame-accurate seek prevents VFR 60fps A/V sync drift
-        if seek_sec > 3.0:
-            cmd += ["-ss", f"{seek_sec - 3.0:.3f}", "-i", self.filepath, "-ss", "3.000"]
-        elif seek_sec > 0.01:
-            cmd += ["-i", self.filepath, "-ss", f"{seek_sec:.3f}"]
+        if seek_sec > 0.001:
+            cmd += ["-ss", f"{seek_sec:.3f}", "-i", self.filepath]
         else:
             cmd += ["-i", self.filepath]
         cmd += [
             "-t", f"{self.duration_sec + 0.75:.3f}",
             "-an",
-            "-vf", f"fps={self.fps}:round=near,scale={self.out_w}:{self.out_h}",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            "-vf", f"fps={self.fps}:round=near,scale={self.out_w}:{self.out_h},setsar=1",
+            "-f", "rawvideo", "-pix_fmt", "rgba", "-",
         ]
         try:
             self._proc = subprocess.Popen(
@@ -1043,10 +1125,35 @@ class _SequentialVideoReader:
                 stderr=subprocess.DEVNULL,
                 bufsize=self.frame_bytes,
             )
-        except Exception:
+        except Exception as exc:
+            _log.debug("Export pipe open note (%s): %s", self.filepath, exc)
             self._proc = None
 
     def read_frame_at(self, src_time: float) -> QImage | None:
+        if self._av_container is not None and self._av_stream is not None:
+            t = max(0.0, float(src_time))
+            tb = float(self._av_stream.time_base) if self._av_stream.time_base else (1.0 / 1000.0)
+            need_seek = (self._av_iter is None) or (t < self._av_last_pts - 0.04) or (t > self._av_last_pts + 2.0)
+            try:
+                if need_seek:
+                    self._av_container.seek(int(t * 1_000_000), any_frame=False, backward=True)
+                    self._av_iter = self._av_container.decode(self._av_stream)
+                    self._av_last_pts = -1e9
+                for frame in self._av_iter:
+                    pts_sec = float(frame.pts * tb) if frame.pts is not None else t
+                    self._av_last_pts = pts_sec
+                    rgba = frame.reformat(width=self.out_w, height=self.out_h, format="rgba")
+                    arr = rgba.to_ndarray()
+                    self._last_img = QImage(arr.data, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
+                    if pts_sec >= t - (0.5 / self.fps):
+                        break
+                return self._last_img
+            except Exception as exc:
+                _log.debug("Export PyAV read error (%s); switching to FFmpeg pipe: %s", self.filepath, exc)
+                self._close_pyav()
+                self._start_pipe(src_time)
+                self._next_idx = 0
+
         rel = max(0.0, src_time - self.start_sec)
         target_idx = int(round(rel * self.fps))
         if self._proc is None or target_idx < self._next_idx - 1 or target_idx > self._next_idx + self.fps * 2:
@@ -1060,7 +1167,6 @@ class _SequentialVideoReader:
         while self._next_idx <= target_idx:
             raw = self._proc.stdout.read(self.frame_bytes)
             if not raw or len(raw) < self.frame_bytes:
-                # If VAAPI hwaccel failed on the very first frame (e.g. unsupported codec), retry once on CPU
                 if self._next_idx == 0 and self._use_hwaccel:
                     self._use_hwaccel = False
                     self._start_pipe(src_time)
@@ -1068,18 +1174,29 @@ class _SequentialVideoReader:
                     if self._proc and self._proc.stdout:
                         raw = self._proc.stdout.read(self.frame_bytes)
                         if raw and len(raw) == self.frame_bytes:
-                            img = QImage(raw, self.out_w, self.out_h, self.out_w * 3, QImage.Format_RGB888).copy()
+                            img = QImage(raw, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
                             self._last_img = img
                             self._next_idx += 1
                             continue
                 break
-            img = QImage(raw, self.out_w, self.out_h, self.out_w * 3, QImage.Format_RGB888).copy()
+            img = QImage(raw, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
             self._last_img = img
             self._next_idx += 1
         return self._last_img
 
+    def _close_pyav(self):
+        if self._av_container is not None:
+            try:
+                self._av_container.close()
+            except Exception as exc:
+                _log.debug("Export PyAV close note: %s", exc)
+            self._av_container = None
+            self._av_stream = None
+            self._av_iter = None
+
     def close(self):
         self._last_img = None
+        self._close_pyav()
         if self._proc is not None:
             try:
                 if self._proc.stdout:
@@ -1097,7 +1214,6 @@ class _SequentialVideoReader:
                 except Exception as kill_exc:
                     _log.debug("Reader kill note: %s", kill_exc)
             self._proc = None
-
 
 
 def _has_active_grading_dict(values: dict | None) -> bool:
@@ -1538,10 +1654,8 @@ def _build_direct_segment_cmd(
     elif kind == "vaapi" and vaapi_dev:
         cmd += ["-vaapi_device", vaapi_dev]
 
-    if src_start > 3.0:
-        cmd += ["-ss", f"{src_start - 3.0:.3f}", "-i", filepath, "-ss", "3.000"]
-    elif src_start > 0.001:
-        cmd += ["-i", filepath, "-ss", f"{src_start:.3f}"]
+    if src_start > 0.001:
+        cmd += ["-ss", f"{src_start:.3f}", "-i", filepath]
     else:
         cmd += ["-i", filepath]
 
@@ -1551,7 +1665,7 @@ def _build_direct_segment_cmd(
     if kind == "vaapi" and vaapi_dev:
         enc = ["-c:v", "h264_vaapi", "-qp", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
     elif kind == "nvenc":
-        enc = ["-c:v", "h264_nvenc", "-cq", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
+        enc = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
     else:
         enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
 
@@ -1715,7 +1829,7 @@ class CompositorExportWorker(QThread):
         crf_val = quality_pct_to_crf(self.quality_pct)
         enc_kind, hw_vaapi_dev = select_video_encoder(self.settings_data, use_hw_override=self.use_vaapi)
         active_enc = [enc_kind, hw_vaapi_dev]
-        enc_threads = max(2, min(4, (os.cpu_count() or 2)))
+        enc_threads = 0
 
         flat = _flatten_clips(self.clips)
         total_dur = max([c.start_sec + c.duration_sec for c in flat], default=5.0)
@@ -1731,6 +1845,10 @@ class CompositorExportWorker(QThread):
         reversed_paths: dict[str, str] = {}
         tmp_dir = Path(tempfile.mkdtemp(prefix="slicut_exp_", dir=_pick_temp_root(int(total_dur * 6 * 1048576) + 512 * 1048576)))
         cur_frame_idx = [0]
+        stderr_lines: deque[str] = deque(maxlen=200)
+        audio_thread: threading.Thread | None = None
+        audio_result: list[str | None] = [None]
+        audio_error: list[Exception | None] = [None]
 
         def _get_scaled_dims(fp: str) -> tuple[int, int]:
             meta = probe_cache.get(fp)
@@ -1764,7 +1882,8 @@ class CompositorExportWorker(QThread):
                 rw, rh = _get_scaled_dims(c.filepath)
                 spd = max(0.25, min(4.0, getattr(c, "speed", 1.0)))
                 rev_mp4 = _prepare_reversed_video_file(
-                    c.filepath, c.source_offset, c.duration_sec * spd, fps, rw, rh, tmp_dir, c.clip_id
+                    c.filepath, c.source_offset, c.duration_sec * spd, fps, rw, rh, tmp_dir, c.clip_id,
+                    cancel_check=lambda: self._cancelled,
                 )
                 if rev_mp4:
                     reversed_paths[c.clip_id] = rev_mp4
@@ -1836,16 +1955,45 @@ class CompositorExportWorker(QThread):
             and _clip_has_audio(c)
         ]
 
+        def _run_audio_premix_bg():
+            try:
+                audio_result[0] = _premix_audio_tracks(
+                    audio_clips,
+                    total_dur,
+                    tmp_dir,
+                    log_cb=self.log_line.emit,
+                    cancel_check=lambda: self._cancelled,
+                )
+            except Exception as exc:
+                audio_error[0] = exc
+
+        def _wait_audio_premix() -> str | None:
+            if audio_thread is not None:
+                audio_thread.join()
+            if audio_error[0] is not None:
+                raise audio_error[0]
+            return audio_result[0]
+
         mixed_audio_wav = None
         if audio_clips and not self._cancelled:
-            self.log_line.emit(f"Pre-mixing {len(audio_clips)} audio clip(s) at 48kHz stereo (volumes, fades & Audio FX)...")
-            mixed_audio_wav = _premix_audio_tracks(
-                audio_clips,
-                total_dur,
-                tmp_dir,
-                log_cb=self.log_line.emit,
-                cancel_check=lambda: self._cancelled,
-            )
+            if self.export_preset in ("audio_mp3", "audio_wav"):
+                self.log_line.emit(f"Pre-mixing {len(audio_clips)} audio clip(s) at 48kHz stereo (volumes, fades & Audio FX)...")
+                try:
+                    mixed_audio_wav = _premix_audio_tracks(
+                        audio_clips,
+                        total_dur,
+                        tmp_dir,
+                        log_cb=self.log_line.emit,
+                        cancel_check=lambda: self._cancelled,
+                    )
+                except Exception as aud_exc:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    self.failed.emit(str(aud_exc))
+                    return
+            else:
+                self.log_line.emit(f"Pre-mixing {len(audio_clips)} audio clip(s) in parallel with video render...")
+                audio_thread = threading.Thread(target=_run_audio_premix_bg, daemon=True)
+                audio_thread.start()
 
         if self.export_preset in ("audio_mp3", "audio_wav"):
             try:
@@ -1864,13 +2012,15 @@ class CompositorExportWorker(QThread):
                     return
                 else:
                     self.log_line.emit("Encoding Audio-Only MP3 (320 kbps)...")
-                    mp3_cmd = ["ffmpeg", "-y", "-v", "error", "-i", mixed_audio_wav, "-c:a", "libmp3lame", "-b:a", "320k", self.output_path]
-                    rc_a = subprocess.run(mp3_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                    if rc_a.returncode == 0 and Path(self.output_path).exists():
+                    mp3_cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "0", "-i", mixed_audio_wav, "-c:a", "libmp3lame", "-b:a", "320k", self.output_path]
+                    rc_a, err_a = _run_cancellable_ffmpeg(mp3_cmd, cancel_check=lambda: self._cancelled)
+                    if self._cancelled:
+                        self.failed.emit("Export cancelled.")
+                    elif rc_a == 0 and Path(self.output_path).exists():
                         self.progress.emit(100)
                         self.finished_ok.emit(self.output_path)
                     else:
-                        self.failed.emit(f"MP3 encode failed: {rc_a.stderr.decode('utf-8', errors='replace')[-300:]}")
+                        self.failed.emit(f"MP3 encode failed: {err_a[-300:]}")
                     return
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1898,7 +2048,6 @@ class CompositorExportWorker(QThread):
 
         comp = UnifiedCompositor(self.settings_data, color_values=self.color_values, apply_to_all=self.apply_to_all)
         joined_out_ids, joined_in_ids = comp.joined_edge_ids(self.clips, self.tracks)
-        stderr_lines: deque[str] = deque(maxlen=200)
         gop = fps * 2
 
         def _drain_stderr(pipe):
@@ -1926,7 +2075,7 @@ class CompositorExportWorker(QThread):
                 seg_cmd += ["-vaapi_device", cur_vaapi]
             seg_cmd += [
                 "-f", "rawvideo",
-                "-pix_fmt", "rgb24",
+                "-pix_fmt", "rgba",
                 "-s", f"{w}x{h}",
                 "-r", str(fps),
                 "-i", "-",
@@ -1939,7 +2088,7 @@ class CompositorExportWorker(QThread):
                 v_enc = ["-c:v", "h264_vaapi", "-qp", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
             elif cur_kind == "nvenc":
                 vf_g = "[0:v]setsar=1,format=yuv420p[vfinal]"
-                v_enc = ["-c:v", "h264_nvenc", "-cq", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
+                v_enc = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
             else:
                 vf_g = "[0:v]setsar=1,format=yuv420p[vfinal]"
                 v_enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(int(crf_val)), "-g", str(gop), "-bf", "0"]
@@ -1991,12 +2140,22 @@ class CompositorExportWorker(QThread):
             wr_thr = threading.Thread(target=_stdin_writer, args=(self._proc.stdin,), daemon=True)
             wr_thr.start()
 
-            expected_bytes = w * h * 3
+            def _safe_queue_put(item) -> bool:
+                while True:
+                    if self._cancelled or writer_error or (self._proc and self._proc.poll() is not None):
+                        return False
+                    try:
+                        frame_queue.put(item, timeout=0.2)
+                        return True
+                    except queue.Full:
+                        continue
+
+            expected_bytes = w * h * 4
             reusable_canvas = QImage(w, h, QImage.Format_RGBA8888)
-            row_bytes = w * 3
+            row_bytes = w * 4
 
             for rel_idx in range(seg_frames):
-                if self._cancelled or writer_error:
+                if self._cancelled or writer_error or (self._proc and self._proc.poll() is not None):
                     break
                 f_idx = f_start + rel_idx
                 cur_frame_idx[0] = f_idx
@@ -2014,28 +2173,34 @@ class CompositorExportWorker(QThread):
                     joined_map=joined_map,
                 )
                 if fast_img is not None:
-                    rgb_img = fast_img if fast_img.format() == QImage.Format_RGB888 else fast_img.convertToFormat(QImage.Format_RGB888)
+                    rgba_img = fast_img if fast_img.format() == QImage.Format_RGBA8888 else fast_img.convertToFormat(QImage.Format_RGBA8888)
                 else:
-                    frame_img = comp.render_frame_qimage(
+                    rgba_img = comp.render_frame_qimage(
                         self.clips, self.tracks, t_now, w, h,
                         frame_provider=frame_provider, is_export=True, reuse_buf=reusable_canvas,
                     )
-                    rgb_img = frame_img.convertToFormat(QImage.Format_RGB888)
 
-                if rgb_img.bytesPerLine() == row_bytes:
-                    raw_payload = bytes(rgb_img.constBits())[:expected_bytes]
+                if rgba_img.bytesPerLine() == row_bytes:
+                    raw_payload = memoryview(rgba_img.constBits())[:expected_bytes].tobytes()
                 else:
-                    raw_payload = b"".join(bytes(rgb_img.constScanLine(y))[:row_bytes] for y in range(h))
-                frame_queue.put(raw_payload)
-                rgb_img = None
+                    raw_payload = b"".join(memoryview(rgba_img.constScanLine(y))[:row_bytes].tobytes() for y in range(h))
+                if not _safe_queue_put(raw_payload):
+                    break
+                rgba_img = None
 
-                if rel_idx % 90 == 0:
-                    gc.collect()
                 if rel_idx % max(1, fps // 2) == 0:
                     pct = min(max_pct, int(((done_before + rel_idx) / float(total_frames)) * max_pct))
                     self.progress.emit(pct)
 
-            frame_queue.put(None)
+            if not _safe_queue_put(None):
+                try:
+                    frame_queue.get_nowait()
+                except queue.Empty as emp_exc:
+                    _log.debug("frame_queue drain note: %s", emp_exc)
+                try:
+                    frame_queue.put(None, timeout=0.5)
+                except queue.Full as full_exc:
+                    _log.debug("frame_queue sentinel note: %s", full_exc)
             wr_thr.join(timeout=15.0)
             rc = self._proc.wait()
             st_thr.join(timeout=2.0)
@@ -2151,27 +2316,32 @@ class CompositorExportWorker(QThread):
 
                 threading.Thread(target=_watchdog, daemon=True).start()
                 buf = ""
+                err_fd = self._proc.stderr.fileno()
                 while True:
-                    ch = self._proc.stderr.read(1)
-                    if not ch:
+                    try:
+                        chunk_b = os.read(err_fd, 4096)
+                    except OSError:
                         break
-                    if ch in ("\r", "\n"):
-                        ln = buf.strip()
-                        buf = ""
-                        if ln:
-                            m = frame_re.search(ln)
-                            if m:
-                                cur_f = min(seg_frames, int(m.group(1)))
-                                pct = min(max_pct, int(((done_before + cur_f) / float(total_frames)) * max_pct))
-                                self.progress.emit(pct)
-                                if cur_f != last_frame[0]:
-                                    last_frame[0] = cur_f
-                                    last_tick[0] = time.monotonic()
-                            elif "frame=" not in ln:
-                                stderr_lines.append(ln)
-                                attempt_err.append(ln)
-                    else:
-                        buf += ch
+                    if not chunk_b:
+                        break
+                    buf += chunk_b.decode("utf-8", errors="replace")
+                    parts = re.split(r"[\r\n]+", buf)
+                    buf = parts.pop()
+                    for raw_ln in parts:
+                        ln = raw_ln.strip()
+                        if not ln:
+                            continue
+                        m = frame_re.search(ln)
+                        if m:
+                            cur_f = min(seg_frames, int(m.group(1)))
+                            pct = min(max_pct, int(((done_before + cur_f) / float(total_frames)) * max_pct))
+                            self.progress.emit(pct)
+                            if cur_f != last_frame[0]:
+                                last_frame[0] = cur_f
+                                last_tick[0] = time.monotonic()
+                        elif "frame=" not in ln:
+                            stderr_lines.append(ln)
+                            attempt_err.append(ln)
                 rc = self._proc.wait()
                 done_evt.set()
                 if rc == 0 and Path(seg_out_path).exists() and Path(seg_out_path).stat().st_size > 100:
@@ -2205,6 +2375,7 @@ class CompositorExportWorker(QThread):
                     "ffmpeg", "-y", "-loglevel", "warning", "-threads", str(enc_threads),
                     "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
                 ]
+                mixed_audio_wav = _wait_audio_premix()
                 if mixed_audio_wav:
                     webm_cmd += ["-i", mixed_audio_wav, "-map", "0:v", "-map", "1:a", "-c:a", "libopus", "-b:a", "160k"]
                 else:
@@ -2255,21 +2426,21 @@ class CompositorExportWorker(QThread):
                     self.log_line.emit("Generating optimal 256-color GIF palette...")
                     self.progress.emit(88)
                     pal_png = tmp_dir / "palette.png"
-                    p1 = subprocess.run(
-                        ["ffmpeg", "-y", "-v", "error", "-i", str(gif_tmp), "-vf", f"fps={fps},scale={w}:-1:flags=lanczos,palettegen", str(pal_png)],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    rc1, _ = _run_cancellable_ffmpeg(
+                        ["ffmpeg", "-y", "-v", "error", "-threads", "0", "-i", str(gif_tmp), "-vf", f"fps={fps},scale={w}:-1:flags=lanczos,palettegen", str(pal_png)],
+                        cancel_check=lambda: self._cancelled,
                     )
-                    if p1.returncode == 0 and pal_png.exists():
+                    if rc1 == 0 and pal_png.exists() and not self._cancelled:
                         self.progress.emit(94)
-                        p2 = subprocess.run(
-                            ["ffmpeg", "-y", "-v", "error", "-i", str(gif_tmp), "-i", str(pal_png),
+                        rc2, _ = _run_cancellable_ffmpeg(
+                            ["ffmpeg", "-y", "-v", "error", "-threads", "0", "-i", str(gif_tmp), "-i", str(pal_png),
                              "-lavfi", f"fps={fps},scale={w}:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3",
                              self.output_path],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            cancel_check=lambda: self._cancelled,
                         )
-                        rc = p2.returncode
+                        rc = rc2
                     else:
-                        rc = p1.returncode
+                        rc = rc1
             elif not use_hybrid:
                 mode_lbl = (
                     f"VAAPI ({active_enc[1]})" if active_enc[0] == "vaapi"
@@ -2278,6 +2449,7 @@ class CompositorExportWorker(QThread):
                 reasons = sorted({str(s.get("reason", "composited")) for s in segments if s.get("reason")})
                 rsn_str = f" [reason: {', '.join(reasons[:3])}]" if reasons else ""
                 self.log_line.emit(f"Unified Compositor Render ({mode_lbl}, RGB24 Fast-Path, CRF {crf_val}): {w}x{h} @ {fps} FPS ({total_frames} frames){rsn_str}")
+                mixed_audio_wav = _wait_audio_premix()
                 rc = _render_compositor_range(0, total_frames, self.output_path, mixed_audio_wav, 0, 98, for_concat=False)
             else:
                 gpu_pct = (direct_frames / float(total_frames)) * 100.0
@@ -2340,9 +2512,9 @@ class CompositorExportWorker(QThread):
                     concat_list = tmp_dir / "concat_list.txt"
                     with open(concat_list, "w", encoding="utf-8") as fh:
                         for sf in seg_files:
-                            safe_p = str(sf).replace("'", "'\''")
-                            fh.write(f"file '{safe_p}'\n")
+                            fh.write(f"file '{_concat_escape(sf)}'\n")
 
+                    mixed_audio_wav = _wait_audio_premix()
                     mux_cmd = ["ffmpeg", "-y", "-loglevel", "warning", "-f", "concat", "-safe", "0", "-i", str(concat_list)]
                     if mixed_audio_wav:
                         mux_cmd += ["-i", mixed_audio_wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
@@ -2381,6 +2553,8 @@ class CompositorExportWorker(QThread):
                 self.log_line.emit("\n".join(stderr_lines))
             self.failed.emit(str(exc))
         finally:
+            if audio_thread is not None and audio_thread.is_alive():
+                audio_thread.join(timeout=3.0)
             for r in video_readers.values():
                 r.close()
             video_readers.clear()
@@ -2401,7 +2575,11 @@ class ReverseClipWorker(QThread):
         super().__init__()
         self.clip = clip
         self.fps = max(1, int(fps))
+        self._cancelled = False
         self._snapshot = (clip.clip_id, round(float(clip.duration_sec), 3), round(float(clip.source_offset), 3))
+
+    def cancel(self):
+        self._cancelled = True
 
     def run(self):
         from media_engine import probe_media
@@ -2437,23 +2615,28 @@ class ReverseClipWorker(QThread):
                 c_dur = min(REVERSE_CHUNK_SEC, src_dur - offset)
                 c_start = max(0.0, src_off + offset)
                 c_out = tmp_dir / f"c{idx:03d}.mp4"
-                cmd = ["ffmpeg", "-y", "-v", "error", "-threads", "2"]
-                if c_start > 3.0:
-                    cmd += ["-ss", f"{c_start - 3.0:.3f}", "-i", src_path, "-ss", "3.000"]
-                elif c_start > 0.01:
-                    cmd += ["-i", src_path, "-ss", f"{c_start:.3f}"]
-                else:
-                    cmd += ["-i", src_path]
-                cmd += ["-t", f"{c_dur:.3f}", "-vf", f"fps={self.fps}:round=near,scale={w}:{h},reverse"]
+                if self._cancelled:
+                    self.failed.emit(self.clip, "Reverse cancelled.")
+                    return
+                # Place -ss and -t BEFORE -i so FFmpeg slices the exact source window BEFORE reverse/areverse!
+                cmd = [
+                    "ffmpeg", "-y", "-v", "error", "-threads", "0",
+                    "-ss", f"{c_start:.3f}",
+                    "-t", f"{c_dur:.3f}",
+                    "-i", src_path,
+                    "-vf", f"fps={self.fps}:round=near,scale={w}:{h},reverse",
+                ]
                 if has_audio:
                     cmd += ["-af", "areverse", "-c:a", "aac", "-b:a", "192k"]
                 else:
                     cmd += ["-an"]
                 cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", str(c_out)]
-                proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                if proc.returncode != 0 or not c_out.exists():
-                    err = proc.stderr.decode("utf-8", errors="replace")[-300:]
-                    self.failed.emit(self.clip, f"Reverse render failed: {err}")
+                rc_r, err_r = _run_cancellable_ffmpeg(cmd, cancel_check=lambda: self._cancelled)
+                if self._cancelled:
+                    self.failed.emit(self.clip, "Reverse cancelled.")
+                    return
+                if rc_r != 0 or not c_out.exists():
+                    self.failed.emit(self.clip, f"Reverse render failed: {err_r[-300:]}")
                     return
                 chunk_files.append(c_out)
                 offset += c_dur
@@ -2469,8 +2652,7 @@ class ReverseClipWorker(QThread):
                 list_file = tmp_dir / "list.txt"
                 with open(list_file, "w", encoding="utf-8") as fh:
                     for cf in reversed(chunk_files):
-                        safe_p = str(cf).replace("'", "'\\''")
-                        fh.write(f"file '{safe_p}'\n")
+                        fh.write(f"file '{_concat_escape(cf)}'\n")
                 cat = subprocess.run(
                     ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(out_mp4)],
                     stdout=subprocess.DEVNULL,

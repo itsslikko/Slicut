@@ -89,6 +89,15 @@ except Exception as exc:
     MPV_AVAILABLE = False
 
 
+try:
+    import av as _pyav
+    PYAV_AVAILABLE = True
+except Exception as _pyav_exc:
+    _log.debug("PyAV not loaded (%s); using persistent FFmpeg pipe decoder.", _pyav_exc)
+    _pyav = None
+    PYAV_AVAILABLE = False
+
+
 def is_mpv_available() -> bool:
     return MPV_AVAILABLE
 
@@ -297,6 +306,21 @@ def probe_media(filepath: str) -> dict:
     for s in real_video_streams:
         width = int(s.get("width", 1920))
         height = int(s.get("height", 1080))
+        rot = 0
+        try:
+            rot = int(round(float((s.get("tags") or {}).get("rotate", 0) or 0)))
+        except (TypeError, ValueError):
+            rot = 0
+        if rot == 0:
+            for sd in (s.get("side_data_list") or []):
+                if isinstance(sd, dict) and sd.get("rotation") is not None:
+                    try:
+                        rot = int(round(float(sd.get("rotation"))))
+                        break
+                    except (TypeError, ValueError):
+                        continue
+        if abs(rot) % 180 == 90:
+            width, height = height, width
         is_vfr, avg_fps, r_fps = detect_vfr_from_stream(s)
         break
 
@@ -450,14 +474,213 @@ class WaveformBatchWorker(QThread):
                 self.waveform_ready.emit(fp, peaks)
 
 
-def _decode_frame_ffmpeg(filepath: str, time_sec: float, width: int) -> QImage | None:
+class _PyAvStreamReader:
+    """In-process multi-threaded PyAV decoder for smooth software preview."""
+    def __init__(self, filepath: str, width: int):
+        self.filepath = filepath
+        self.width = max(64, int(width))
+        self.container = _pyav.open(filepath)
+        self.stream = next((s for s in self.container.streams if s.type == "video"), None)
+        if self.stream is None:
+            self.container.close()
+            raise RuntimeError("No video stream found")
+        self.stream.thread_type = "AUTO"
+        self._iter = None
+        self._last_pts_sec = -1e9
+        self._last_img: QImage | None = None
+        self.target_h = self._compute_target_h()
+
+    def _compute_target_h(self) -> int:
+        cc = self.stream.codec_context
+        sw = max(2, int(cc.width or 1920))
+        sh = max(2, int(cc.height or 1080))
+        sar = self.stream.sample_aspect_ratio
+        if sar and sar.numerator and sar.denominator and sar.numerator != sar.denominator:
+            sw = max(2, int(round(sw * (float(sar.numerator) / float(sar.denominator)))))
+        rot = 0
+        try:
+            rot = int(round(float((self.stream.metadata or {}).get("rotate", 0) or 0)))
+        except (TypeError, ValueError):
+            rot = 0
+        if abs(rot) % 180 == 90:
+            sw, sh = sh, sw
+        th = max(2, int(round(self.width * (sh / float(sw)))))
+        return th - (th % 2)
+
+    def _frame_to_qimage(self, frame) -> QImage:
+        rgb = frame.reformat(width=self.width, height=self.target_h, format="rgb24")
+        arr = rgb.to_ndarray()
+        h, w, _ = arr.shape
+        return QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()
+
+    def decode_at(self, time_sec: float) -> QImage | None:
+        t = max(0.0, float(time_sec))
+        tb = float(self.stream.time_base) if self.stream.time_base else (1.0 / 1000.0)
+        need_seek = (self._iter is None) or (t < self._last_pts_sec - 0.04) or (t > self._last_pts_sec + 1.5)
+        if need_seek:
+            try:
+                self.container.seek(int(t * 1_000_000), any_frame=False, backward=True)
+            except Exception as exc:
+                _log.debug("PyAV seek note (%s): %s", self.filepath, exc)
+            self._iter = self.container.decode(self.stream)
+            self._last_pts_sec = -1e9
+
+        best = self._last_img
+        for frame in self._iter:
+            pts_sec = float(frame.pts * tb) if frame.pts is not None else t
+            self._last_pts_sec = pts_sec
+            best = self._frame_to_qimage(frame)
+            self._last_img = best
+            if pts_sec >= t - 0.015:
+                break
+        return best
+
+    def close(self):
+        try:
+            self.container.close()
+        except Exception as exc:
+            _log.debug("PyAV container close note: %s", exc)
+
+
+class _PersistentFfmpegPipe:
+    """Persistent raw-RGB24 FFmpeg pipe for smooth sequential preview without spawning per-frame PNGs."""
+    FPS = 24
+
+    def __init__(self, filepath: str, width: int):
+        self.filepath = filepath
+        self.width = max(64, int(width) - (int(width) % 2))
+        meta = probe_media(filepath)
+        sw = max(2, int(meta.get("width", 1920) or 1920))
+        sh = max(2, int(meta.get("height", 1080) or 1080))
+        th = max(2, int(round(self.width * (sh / float(sw)))))
+        self.height = th - (th % 2)
+        self.frame_bytes = self.width * self.height * 3
+        self._proc = None
+        self._start_sec = 0.0
+        self._next_idx = 0
+        self._last_img: QImage | None = None
+
+    def _start(self, seek_sec: float):
+        self.close()
+        self._start_sec = max(0.0, float(seek_sec))
+        self._next_idx = 0
+        cmd = [
+            MEDIA_CONFIG["FFMPEG_BIN"],
+            "-v", "error",
+            "-threads", "0",
+            "-ss", f"{self._start_sec:.3f}",
+            "-i", self.filepath,
+            "-an",
+            "-vf", f"fps={self.FPS},scale='trunc(iw*sar/2)*2':ih,scale={self.width}:{self.height}:force_original_aspect_ratio=decrease,pad={self.width}:{self.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1",
+            "-f", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "-",
+        ]
+        try:
+            self._proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=self.frame_bytes,
+            )
+        except Exception as exc:
+            _log.debug("Persistent pipe start failed (%s): %s", self.filepath, exc)
+            self._proc = None
+
+    def decode_at(self, time_sec: float) -> QImage | None:
+        t = max(0.0, float(time_sec))
+        rel = t - self._start_sec
+        target_idx = int(round(rel * self.FPS))
+        if self._proc is None or rel < -0.05 or target_idx < self._next_idx - 1 or target_idx > self._next_idx + self.FPS * 2:
+            self._start(t)
+            target_idx = 0
+        if self._proc is None or self._proc.stdout is None:
+            return self._last_img
+        while self._next_idx <= target_idx:
+            raw = self._proc.stdout.read(self.frame_bytes)
+            if not raw or len(raw) < self.frame_bytes:
+                self.close()
+                break
+            self._last_img = QImage(raw, self.width, self.height, self.width * 3, QImage.Format_RGB888).copy()
+            self._next_idx += 1
+        return self._last_img
+
+    def close(self):
+        if self._proc is not None:
+            try:
+                if self._proc.stdout:
+                    self._proc.stdout.close()
+            except OSError as exc:
+                _log.debug("Preview pipe stdout close note: %s", exc)
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=0.5)
+            except Exception as exc:
+                _log.debug("Preview pipe terminate note: %s", exc)
+                try:
+                    self._proc.kill()
+                except OSError as kill_exc:
+                    _log.debug("Preview pipe kill note: %s", kill_exc)
+            self._proc = None
+
+
+class _FastStreamDecoderPool:
+    """Thread-safe LRU pool of persistent video decoders (PyAV preferred, raw FFmpeg pipe fallback)."""
+    MAX_READERS = 4
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._readers: OrderedDict[tuple[str, int], object] = OrderedDict()
+
+    def decode(self, filepath: str, time_sec: float, width: int) -> QImage | None:
+        w = max(64, int(width) - (int(width) % 2))
+        key = (filepath, w)
+        with self._lock:
+            reader = self._readers.get(key)
+            if reader is not None:
+                self._readers.move_to_end(key)
+            else:
+                while len(self._readers) >= self.MAX_READERS:
+                    _, old = self._readers.popitem(last=False)
+                    old.close()
+                if PYAV_AVAILABLE:
+                    try:
+                        reader = _PyAvStreamReader(filepath, w)
+                    except Exception as exc:
+                        _log.debug("PyAV open failed for %s (%s); using pipe.", filepath, exc)
+                        reader = _PersistentFfmpegPipe(filepath, w)
+                else:
+                    reader = _PersistentFfmpegPipe(filepath, w)
+                self._readers[key] = reader
+            try:
+                img = reader.decode_at(time_sec)
+                if img is not None and not img.isNull():
+                    return img
+            except Exception as exc:
+                _log.debug("Stream reader decode error (%s): %s", filepath, exc)
+                old = self._readers.pop(key, None)
+                if old is not None:
+                    old.close()
+        return _decode_frame_ffmpeg_oneshot(filepath, time_sec, w)
+
+    def shutdown(self):
+        with self._lock:
+            for reader in self._readers.values():
+                reader.close()
+            self._readers.clear()
+
+
+_FAST_DECODER = _FastStreamDecoderPool()
+
+
+def _decode_frame_ffmpeg_oneshot(filepath: str, time_sec: float, width: int) -> QImage | None:
     cmd = [
         MEDIA_CONFIG["FFMPEG_BIN"],
         "-v", "error",
-        "-ss", f"{max(0.0, time_sec):.2f}",
+        "-ss", f"{max(0.0, time_sec):.3f}",
         "-i", filepath,
         "-vframes", "1",
-        "-vf", f"scale={width}:-2",
+        "-vf", f"scale='trunc(iw*sar/2)*2':ih,scale={width}:-2,setsar=1",
         "-f", "image2pipe",
         "-vcodec", "png",
         "-",
@@ -471,6 +694,10 @@ def _decode_frame_ffmpeg(filepath: str, time_sec: float, width: int) -> QImage |
     except Exception as exc:
         _log.warning("Frame decode failed (%s @ %.2fs): %s", filepath, time_sec, exc)
         return None
+
+
+def _decode_frame_ffmpeg(filepath: str, time_sec: float, width: int) -> QImage | None:
+    return _FAST_DECODER.decode(filepath, time_sec, width)
 
 
 class AsyncFrameDecoder(QObject):
@@ -491,7 +718,7 @@ class AsyncFrameDecoder(QObject):
         with self._lock:
             self._pending_map[req_key] = (filepath, time_sec, width, is_trans)
             self._pending_map.move_to_end(req_key)
-            while len(self._pending_map) > 4:
+            while len(self._pending_map) > 6:
                 self._pending_map.popitem(last=False)
         self._event.set()
 
@@ -510,12 +737,12 @@ class AsyncFrameDecoder(QObject):
                     continue
                 with _CACHE_LOCK:
                     if is_trans:
-                        key = (fp, max(0, int(round(t_sec * 2.0))))
+                        key = (fp, max(0, int(round(t_sec * 15.0))))
                         _TRANS_FRAME_CACHE[key] = img
                         if len(_TRANS_FRAME_CACHE) > _MAX_TRANS_CACHE:
                             _TRANS_FRAME_CACHE.popitem(last=False)
                     else:
-                        key = (fp, max(0, int(round(t_sec * 10.0))), int(width))
+                        key = (fp, max(0, int(round(t_sec * 24.0))), int(width))
                         _FRAME_CACHE[key] = img
                         if len(_FRAME_CACHE) > _MAX_CACHE:
                             _FRAME_CACHE.popitem(last=False)
@@ -526,23 +753,29 @@ class AsyncFrameDecoder(QObject):
         self._event.set()
         if self._thread.is_alive():
             self._thread.join(timeout=1.5)
+        _FAST_DECODER.shutdown()
 
 
 ASYNC_DECODER = AsyncFrameDecoder()
 
 
-def _nearest_cached_frame(cache: OrderedDict, filepath: str, bucket: int) -> QImage | None:
-    best_img = None
-    best_dist = 999999
+def _nearest_cached_frame(cache: OrderedDict, filepath: str, bucket: int, min_width: int = 0) -> QImage | None:
+    best_hi = None
+    best_hi_dist = 999999
+    best_any = None
+    best_any_dist = 999999
     for k, img in cache.items():
-        fp = k[0]
-        b = k[1]
-        if fp == filepath:
-            d = abs(b - bucket)
-            if d < best_dist:
-                best_dist = d
-                best_img = img
-    return best_img
+        if k[0] != filepath:
+            continue
+        d = abs(k[1] - bucket)
+        if d < best_any_dist:
+            best_any_dist = d
+            best_any = img
+        w_k = k[2] if len(k) >= 3 else img.width()
+        if w_k >= min_width and d < best_hi_dist:
+            best_hi_dist = d
+            best_hi = img
+    return best_hi if best_hi is not None else best_any
 
 
 def extract_video_frame(filepath: str, time_sec: float, non_blocking: bool = False, width: int | None = None) -> QImage | None:
@@ -559,14 +792,15 @@ def extract_video_frame(filepath: str, time_sec: float, non_blocking: bool = Fal
             return _FRAME_CACHE.get(key)
 
     target_w = int(width) if (width and width > 0) else MEDIA_CONFIG["PREVIEW_FRAME_WIDTH"]
-    bucket = max(0, int(round(time_sec * 10)))
+    target_w = max(64, target_w - (target_w % 2))
+    bucket = max(0, int(round(time_sec * 24)))
     key = (filepath, bucket, target_w)
     with _CACHE_LOCK:
         if key in _FRAME_CACHE:
             _FRAME_CACHE.move_to_end(key)
             return _FRAME_CACHE[key]
         if non_blocking:
-            fallback = _nearest_cached_frame(_FRAME_CACHE, filepath, bucket)
+            fallback = _nearest_cached_frame(_FRAME_CACHE, filepath, bucket, min_width=int(target_w * 0.85))
             ASYNC_DECODER.request(filepath, time_sec, target_w, is_trans=False)
             return fallback
 
@@ -580,7 +814,7 @@ def extract_video_frame(filepath: str, time_sec: float, non_blocking: bool = Fal
 
 
 def get_transition_frame(filepath: str, time_sec: float) -> QImage | None:
-    """Non-blocking cached frame for smooth 30-60 FPS transition playback even on 4K video."""
+    """Non-blocking cached frame for smooth transition playback even on 4K video."""
     if not filepath:
         return None
     ext = Path(filepath).suffix.lower()
@@ -595,13 +829,13 @@ def get_transition_frame(filepath: str, time_sec: float) -> QImage | None:
                     _TRANS_FRAME_CACHE[key] = img
             return _TRANS_FRAME_CACHE.get(key)
 
-    bucket = max(0, int(round(time_sec * 2.0)))
+    bucket = max(0, int(round(time_sec * 15.0)))
     key = (filepath, bucket)
     with _CACHE_LOCK:
         if key in _TRANS_FRAME_CACHE:
             _TRANS_FRAME_CACHE.move_to_end(key)
             return _TRANS_FRAME_CACHE[key]
-        fallback = _nearest_cached_frame(_TRANS_FRAME_CACHE, filepath, bucket) or _nearest_cached_frame(_FRAME_CACHE, filepath, int(round(time_sec * 10)))
+        fallback = _nearest_cached_frame(_TRANS_FRAME_CACHE, filepath, bucket) or _nearest_cached_frame(_FRAME_CACHE, filepath, int(round(time_sec * 24)), min_width=640)
     ASYNC_DECODER.request(filepath, time_sec, 960, is_trans=True)
     return fallback
 
@@ -973,6 +1207,8 @@ class MpvGLWidget(QOpenGLWidget):
                     cache="yes",
                     demuxer_max_bytes="64MiB",
                     demuxer_max_back_bytes="16MiB",
+                    keepaspect="yes",
+                    video_aspect_override="no",
                     keep_open="yes",
                     idle="yes",
                     osc=False,
@@ -1076,22 +1312,44 @@ class MpvGLWidget(QOpenGLWidget):
             if eff_vol != self._last_volume:
                 self.player.volume = eff_vol
                 self._last_volume = eff_vol
-            if self._active_file != filepath:
+            target_t = max(0.0, float(pos_sec))
+            need_reload = (self._active_file != filepath)
+            if not need_reload and play:
+                try:
+                    if getattr(self.player, "eof_reached", False):
+                        force = True
+                except Exception as eof_exc:
+                    _log.debug("eof_reached check note: %s", eof_exc)
+
+            if need_reload:
                 self._active_file = filepath
-                self.player.start = f"{max(0.0, float(pos_sec)):.3f}"
+                self.player.start = f"{target_t:.3f}"
                 self.player.loadfile(filepath, "replace")
             else:
                 self.player.start = "none"
-                target_t = max(0.0, float(pos_sec))
-                if fast_scrub and hasattr(self.player, "command_async"):
-                    try:
-                        self.player.command_async("seek", f"{target_t:.3f}", "absolute+keyframes")
-                    except Exception:
-                        self.player.seek(target_t, reference="absolute+keyframes")
-                else:
-                    ref = "absolute+keyframes" if fast_scrub else "absolute+exact"
-                    self.player.seek(target_t, reference=ref)
-            self.player.pause = not play
+                try:
+                    if fast_scrub and hasattr(self.player, "command_async"):
+                        try:
+                            self.player.command_async("seek", f"{target_t:.3f}", "absolute+keyframes")
+                        except Exception as async_exc:
+                            _log.debug("command_async seek fallback: %s", async_exc)
+                            self.player.seek(target_t, reference="absolute+keyframes")
+                    else:
+                        ref = "absolute+keyframes" if fast_scrub else "absolute+exact"
+                        self.player.seek(target_t, reference=ref)
+                except Exception as seek_exc:
+                    _log.debug("mpv seek deferred while loading (%s): %s", filepath, seek_exc)
+                    if force:
+                        try:
+                            self.player.start = f"{target_t:.3f}"
+                            self.player.loadfile(filepath, "replace")
+                        except Exception as rel_exc:
+                            _log.debug("mpv reload fallback note: %s", rel_exc)
+
+            try:
+                self.player.pause = not play
+            except Exception as pause_exc:
+                _log.debug("mpv pause state apply note: %s", pause_exc)
             return True
         except Exception as exc:
             _log.debug("load_and_seek note: %s", exc)

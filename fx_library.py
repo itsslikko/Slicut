@@ -109,6 +109,8 @@ MPV_NATIVE_FX_IDS = {
     "rgb_split", "film_grain", "mirror_h", "mirror_v", "fisheye", "pinch_bulge",
     "vintage_90s", "cyber_neon", "warm_sunset", "cold_steel", "posterize",
     "solarize", "hdr_glow", "halftone", "dream_glow", "tilt_shift",
+    "vignette", "velocity_vignette", "letterbox", "pillarbox", "fog_haze",
+    "light_leak_red", "warm_sunbeam", "bloom_highlight", "dual_rim_light", "time_echo",
 }
 
 
@@ -224,8 +226,23 @@ def fx_to_ffmpeg(fx: dict) -> str:
 
 def build_mpv_vf_chain(fx_stack: list[dict]) -> str:
     """Builds a live libmpv lavfi filter chain so pixel FX (Mosaic, CRT, Blur, B&W, etc.)
-    run at native C/GPU speed with ZERO playback lag even on 4K 30-minute video."""
-    filters = []
+    run at native C/GPU speed with ZERO playback lag even on 4K 30-minute video.
+    Combines consecutive lavfi filters into a single graph to avoid redundant pixel conversions."""
+    out_filters: list[str] = []
+    lavfi_parts: list[str] = []
+    needs_yuv420p = False
+
+    def _flush_lavfi():
+        nonlocal needs_yuv420p
+        if not lavfi_parts:
+            return
+        chain = list(lavfi_parts)
+        if needs_yuv420p and not chain[0].startswith("format="):
+            chain.insert(0, "format=yuv420p")
+        out_filters.append(f"lavfi=[{','.join(chain)}]")
+        lavfi_parts.clear()
+        needs_yuv420p = False
+
     for fx in fx_stack:
         if not fx.get("enabled", True):
             continue
@@ -233,49 +250,69 @@ def build_mpv_vf_chain(fx_stack: list[dict]) -> str:
         if fid in FX_REQUIRING_SOFTWARE_PREVIEW:
             continue
         val = max(0.0, min(1.0, fx.get("intensity", 50) / 100.0))
+        if fid == "mirror_h":
+            _flush_lavfi()
+            out_filters.append("hflip")
+            continue
+        if fid == "mirror_v":
+            _flush_lavfi()
+            out_filters.append("vflip")
+            continue
         if fid == "pixelate":
             div = max(4, int(4 + val * 26))
-            filters.append(f"lavfi=[format=yuv420p,scale=iw/{div}:ih/{div}:flags=neighbor,scale=iw*{div}:ih*{div}:flags=neighbor]")
+            needs_yuv420p = True
+            lavfi_parts.append(
+                rf"scale=max(2\,trunc(iw/{div}/2)*2):max(2\,trunc(ih/{div}/2)*2):flags=neighbor,"
+                rf"scale=iw*{div}:ih*{div}:flags=neighbor,setsar=1"
+            )
         elif fid == "crt_tv":
             op = round(0.35 + val * 0.45, 2)
             px = max(2, int(val * 5))
-            filters.append(f"lavfi=[format=yuv420p,rgbashift=rh={px}:bh=-{px},drawgrid=w=0:h=4:t=2:c=black@{op},vignette=PI/3.2,eq=contrast=1.22:saturation=1.22]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"rgbashift=rh={px}:bh=-{px},drawgrid=w=0:h=4:t=2:c=black@{op},vignette=PI/3.2,eq=contrast=1.22:saturation=1.22")
         elif fid == "vhs_scanlines":
             op = round(0.25 + val * 0.45, 2)
-            filters.append(f"lavfi=[format=yuv420p,drawgrid=w=0:h=4:t=1:c=black@{op},eq=contrast=1.12:saturation=0.85]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"drawgrid=w=0:h=4:t=1:c=black@{op},eq=contrast=1.12:saturation=0.85")
         elif fid == "bw":
-            filters.append("lavfi=[hue=s=0]")
+            lavfi_parts.append("hue=s=0")
         elif fid == "sepia":
-            filters.append("lavfi=[colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131]")
+            lavfi_parts.append("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131")
         elif fid == "invert_colors":
-            filters.append("lavfi=[negate]")
+            lavfi_parts.append("negate")
         elif fid == "noir_contrast":
-            filters.append(f"lavfi=[hue=s=0,eq=contrast={1.3 + val*0.6:.2f}:brightness=-0.06]")
+            lavfi_parts.append(f"hue=s=0,eq=contrast={1.3 + val*0.6:.2f}:brightness=-0.06")
         elif fid == "gaussian_blur":
-            filters.append(f"lavfi=[format=yuv420p,gblur=sigma={max(1, int(val*12))}]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"gblur=sigma={max(1, int(val*12))}")
         elif fid == "dir_blur":
-            filters.append(f"lavfi=[format=yuv420p,avgblur=sizeX={max(2, int(round(val*24)))}:sizeY=1]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"avgblur=sizeX={max(2, int(round(val*24)))}:sizeY=1")
         elif fid == "motion_blur":
-            filters.append(f"lavfi=[format=yuv420p,avgblur=sizeX={max(2, int(round(val*18)))}:sizeY=1]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"avgblur=sizeX={max(2, int(round(val*18)))}:sizeY=1")
         elif fid == "sharpen":
-            filters.append(f"lavfi=[format=yuv420p,unsharp=5:5:{0.5 + val*1.5:.2f}:5:5:0.0]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"unsharp=5:5:{0.5 + val*1.5:.2f}:5:5:0.0")
         elif fid == "rgb_split":
             px = max(2, int(val * 12))
-            filters.append(f"lavfi=[format=yuv420p,rgbashift=rh={px}:bh=-{px}]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"rgbashift=rh={px}:bh=-{px}")
         elif fid == "film_grain":
-            filters.append(f"lavfi=[format=yuv420p,noise=alls={max(6, int(val*28))}:allf=t+u]")
-        elif fid == "mirror_h":
-            filters.append("hflip")
-        elif fid == "mirror_v":
-            filters.append("vflip")
+            needs_yuv420p = True
+            lavfi_parts.append(f"noise=alls={max(6, int(val*28))}:allf=t+u")
         elif fid == "fisheye":
             k = round(0.15 + val * 0.45, 2)
-            filters.append(f"lavfi=[format=yuv420p,lenscorrection=k1={k}:k2={k*0.5:.2f}]")
+            needs_yuv420p = True
+            lavfi_parts.append(f"lenscorrection=k1={k}:k2={k*0.5:.2f}")
         elif fid == "pinch_bulge":
             k = round(-0.15 - val * 0.40, 2)
-            filters.append(f"lavfi=[format=yuv420p,lenscorrection=k1={k}:k2=0]")
-        elif fid in ("vintage_90s", "cyber_neon", "warm_sunset", "cold_steel", "posterize", "solarize", "hdr_glow", "halftone", "dream_glow", "tilt_shift"):
+            needs_yuv420p = True
+            lavfi_parts.append(f"lenscorrection=k1={k}:k2=0")
+        elif fid in MPV_NATIVE_FX_IDS:
             ff = fx_to_ffmpeg(fx)
             if ff:
-                filters.append(f"lavfi=[{ff}]")
-    return ",".join(filters)
+                lavfi_parts.append(ff)
+
+    _flush_lavfi()
+    return ",".join(out_filters)

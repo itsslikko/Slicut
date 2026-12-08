@@ -1,5 +1,6 @@
 # slicut/ui/preview_canvas.py
 import math
+import time
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QStackedLayout, QWidget
@@ -39,6 +40,7 @@ class PreviewOverlayCanvas(QWidget):
         self._drag_start_pos = QPointF()
         self._drag_orig = {}
         self._active_stroke = None
+        self._last_drag_emit_ts = 0.0
 
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
@@ -158,11 +160,13 @@ class PreviewOverlayCanvas(QWidget):
                     is_export=False,
                 )
         else:
+            painter.fillRect(stage, QColor("#000000"))
             q_scale = max(0.25, min(1.0, float(getattr(self, "preview_quality", 1.0))))
             if self.interactive_preview:
-                q_scale = min(q_scale, 0.5)
-            sw = max(64, int(round(stage.width() * q_scale)))
-            sh = max(64, int(round(stage.height() * q_scale)))
+                q_scale = min(q_scale, 0.75)
+            dpr = max(1.0, float(self.devicePixelRatioF()))
+            sw = max(64, int(round(stage.width() * dpr * q_scale)))
+            sh = max(64, int(round(stage.height() * dpr * q_scale)))
             frame_img = comp.render_frame_qimage(
                 self.timeline.clips, self.timeline.tracks, t_now, sw, sh, is_export=False
             )
@@ -577,11 +581,14 @@ class PreviewOverlayCanvas(QWidget):
             nr = round(math.degrees(math.atan2(pos.y() - center.y(), pos.x() - center.x())) + 90.0, 1)
             self._sync_prop_and_keyframe(clip, "rotation", nr)
 
-        self.clip_transformed.emit(clip)
+        now_ts = time.monotonic()
+        if (now_ts - self._last_drag_emit_ts) >= 0.06:
+            self._last_drag_emit_ts = now_ts
+            self.clip_transformed.emit(clip)
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if self._drag_mode == "draw" and self._drag_clip:
+        if self._drag_clip is not None:
             self.clip_transformed.emit(self._drag_clip)
         self._drag_mode = None
         self._drag_clip = None
@@ -601,18 +608,28 @@ class PreviewCanvas(QWidget):
         self.proxy_manager = proxy_manager
         self.mpv_widget = MpvGLWidget(settings_mgr, self)
         self.overlay = PreviewOverlayCanvas(settings_mgr, timeline_canvas, color_grading_panel, proxy_manager=proxy_manager, parent=self)
-
-        stack = QStackedLayout(self)
-        stack.setStackingMode(QStackedLayout.StackAll)
-        stack.setContentsMargins(0, 0, 0, 0)
-        stack.addWidget(self.overlay)
-        stack.addWidget(self.mpv_widget)
-        stack.setCurrentWidget(self.overlay)
+        self.overlay.raise_()
+        self.setMinimumSize(480, 260)
 
         self.overlay.clip_selected.connect(self.clip_selected.emit)
         self.overlay.clip_transformed.connect(self.clip_transformed.emit)
         self.overlay.color_picked.connect(self.color_picked.emit)
         self.mpv_widget.mpv_ready.connect(self.mpv_ready.emit)
+
+    def sync_stage_geometry(self):
+        self.overlay.setGeometry(self.rect())
+        stage_r = self.overlay.get_stage_rect().toRect()
+        if stage_r.width() > 0 and stage_r.height() > 0:
+            self.mpv_widget.setGeometry(stage_r)
+        self.overlay.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync_stage_geometry()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.sync_stage_geometry()
 
     def set_preview_quality(self, scale: float):
         self.overlay.preview_quality = max(0.25, min(1.0, float(scale)))
@@ -721,7 +738,8 @@ class PreviewCanvas(QWidget):
             return False
         if any(c.media_type == "adjustment" for c in active_layers):
             return False
-        tr_name, tr_p = comp.transition_progress(clip, t_now)
+        joined_out_ids, joined_in_ids = comp.joined_edge_ids(self.overlay.timeline.clips, self.overlay.timeline.tracks)
+        tr_name, tr_p = comp.transition_progress(clip, t_now, joined_out_ids, joined_in_ids)
         if tr_name != "None" and tr_p < 0.999:
             return False
         if clip.track_index in comp.active_joined_transitions(self.overlay.timeline.clips, self.overlay.timeline.tracks, t_now):

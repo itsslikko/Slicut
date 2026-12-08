@@ -80,7 +80,7 @@ TRANSITIONS_CATALOG = [
     {"name": "Squeeze Horizontal", "category": "Slices, Glitch & Motion", "xfade": "squeezeh", "kind": "squeezeh"},
     {"name": "Squeeze Vertical", "category": "Slices, Glitch & Motion", "xfade": "squeezev", "kind": "squeezev"},
     {"name": "Zoom In Punch", "category": "Slices, Glitch & Motion", "xfade": "zoomin", "kind": "zoomin"},
-    {"name": "Zoom Out Drop", "category": "Slices, Glitch & Motion", "xfade": "zoomin", "kind": "zoomout"},
+    {"name": "Zoom Out Drop", "category": "Slices, Glitch & Motion", "xfade": "fade", "kind": "zoomout"},
     {"name": "Horizontal Blur Whip", "category": "Slices, Glitch & Motion", "xfade": "hblur", "kind": "hblur"},
     {"name": "Glitch Tear", "category": "Slices, Glitch & Motion", "xfade": "hlwind", "kind": "glitch"},
 ]

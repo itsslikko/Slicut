@@ -119,7 +119,8 @@ class SliCutWindow(QMainWindow):
         self.resize(1460, 890)
 
         self.play_timer = QTimer(self)
-        self.play_timer.setInterval(33)
+        _init_fps = max(1, int(self.settings.data.get("fps", 30)))
+        self.play_timer.setInterval(max(12, int(round(1000.0 / _init_fps))))
         self.play_timer.timeout.connect(self._on_play_tick)
 
         self._status_timer = QTimer(self)
@@ -2487,7 +2488,7 @@ class SliCutWindow(QMainWindow):
 
     def _on_clip_selected(self, clip):
         self.inspector.set_clip(clip)
-        self._sync_preview(force=True)
+        self.preview.overlay.update()
 
     def _on_preview_clip_transformed(self, clip):
         if self.inspector.auto_key:
@@ -2541,7 +2542,10 @@ class SliCutWindow(QMainWindow):
             self.combo_preview_q.blockSignals(True)
             self.combo_preview_q.setCurrentIndex(q_idx)
             self.combo_preview_q.blockSignals(False)
+        _fps_now = max(1, int(self.settings.data.get("fps", 30)))
+        self.play_timer.setInterval(max(12, int(round(1000.0 / _fps_now))))
         self.preview.set_preview_quality(q)
+        self.preview.sync_stage_geometry()
         self.timeline.canvas.viewport_changed.emit()
         self.timeline.canvas.update()
 
@@ -2594,6 +2598,7 @@ class SliCutWindow(QMainWindow):
         h = self.settings.data["height"]
         fps = self.settings.data["fps"]
         self.btn_res_badge.setText(f"{w}x{h}  •  {fps} FPS")
+        self.preview.sync_stage_geometry()
         self.timeline.canvas.update()
         self.preview.update()
 

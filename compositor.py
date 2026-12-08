@@ -1457,9 +1457,9 @@ class UnifiedCompositor:
             if is_export:
                 req_w = int(round(stage.width()))
             elif self.interactive_fast:
-                req_w = int(round(max(320, min(480, stage.width()))))
+                req_w = int(round(max(480, min(720, stage.width()))))
             else:
-                req_w = int(round(max(480, min(1280, stage.width()))))
+                req_w = int(round(max(480, min(1920, stage.width()))))
             return extract_video_frame(use_fp, src_time, non_blocking=(not is_export), width=req_w)
         if clip.media_type in ("text", "shape", "placeholder"):
             return _render_vector_clip_to_qimage(
@@ -1534,13 +1534,13 @@ class UnifiedCompositor:
         if is_export:
             preview_max_w = 0
         elif self.interactive_fast:
-            preview_max_w = min(480, max(280, int(round(stage.width()))))
+            preview_max_w = min(720, max(360, int(round(stage.width()))))
         else:
-            preview_max_w = min(1280, max(360, int(round(stage.width()))))
+            preview_max_w = min(1920, max(480, int(round(stage.width()))))
         img = self._get_clip_source_image(clip, t_now, stage, frame_provider=frame_provider, fast_trans=fast_trans, is_export=is_export)
 
         if img is not None and not img.isNull():
-            bucket = 0 if clip.media_type != "video" else int(round(max(0.0, t_now - clip.start_sec) * 10))
+            bucket = 0 if clip.media_type != "video" else int(round(max(0.0, t_now - clip.start_sec) * 24))
             if clip.media_type in ("video", "image"):
                 img = apply_crop_qimage(img, clip)
                 if getattr(clip, "bg_removed", False):
