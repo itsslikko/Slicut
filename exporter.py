@@ -2257,8 +2257,8 @@ class CompositorExportWorker(QThread):
                         self.log_line.emit(f"GPU compositor runtime error ({gpu_rt_exc}) — switching to CPU fallback...")
                         try:
                             gc_eng.release()
-                        except Exception:
-                            pass
+                        except Exception as rel_exc:
+                            _log.debug("GPU compositor release note: %s", rel_exc)
                         gpu_comp_box[0] = None
                         gc_eng = None
                         reusable_canvas = QImage(w, h, QImage.Format_RGBA8888)
@@ -2519,8 +2519,8 @@ class CompositorExportWorker(QThread):
                             _log.warning("GPU compositor WebM runtime error; switching to CPU fallback: %s", gpu_rt_exc)
                             try:
                                 gc_eng.release()
-                            except Exception:
-                                pass
+                            except Exception as rel_exc:
+                                _log.debug("GPU compositor WebM release note: %s", rel_exc)
                             gpu_comp_box[0] = None
                             gc_eng = None
                             reusable_rgba = QImage(w, h, QImage.Format_RGBA8888)
