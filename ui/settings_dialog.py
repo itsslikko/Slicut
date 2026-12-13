@@ -382,6 +382,17 @@ class SettingsDialog(QDialog):
         self.chk_vaapi.setChecked(self.settings.data["use_vaapi"])
         form.addRow(self.chk_vaapi)
 
+        try:
+            from gpu_compositor import MODERNGL_AVAILABLE as _MGL_OK
+        except Exception:
+            _MGL_OK = False
+        _gpu_suffix = " (ModernGL ready)" if _MGL_OK else " (install moderngl to enable)"
+        self.chk_gpu_compositor = QCheckBox(
+            f"Enable GPU Shader Compositor for multi-FX Preview && Export{_gpu_suffix}"
+        )
+        self.chk_gpu_compositor.setChecked(bool(self.settings.data.get("use_gpu_compositor", True)))
+        form.addRow(self.chk_gpu_compositor)
+
         self.encoder_combo = QComboBox()
         self.encoder_combo.setMinimumHeight(34)
         self.encoder_combo.addItem("Auto (Best Available: VAAPI -> NVENC -> libx264)", "auto")
@@ -932,6 +943,7 @@ class SettingsDialog(QDialog):
             "enable_proxies": self.chk_proxy.isChecked(),
             "proxy_scale": int(self.proxy_scale_combo.currentData() or 640),
             "use_vaapi": self.chk_vaapi.isChecked(),
+            "use_gpu_compositor": self.chk_gpu_compositor.isChecked(),
             "video_encoder": self.encoder_combo.currentData() or "auto",
             "vaapi_device": self.vaapi_dev.currentText().strip() or get_default_vaapi_device(),
             "autosave_interval_sec": self.autosave_spin.value(),

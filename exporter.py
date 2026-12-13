@@ -1077,6 +1077,7 @@ class _SequentialVideoReader:
         self._av_last_pts = -1e9
         self._next_idx = 0
         self._last_img: QImage | None = None
+        self._last_raw: tuple[int, int, bytes] | None = None
         self.last_used_frame = 0
         if not self._try_open_pyav():
             self._start_pipe(self.start_sec)
@@ -1129,7 +1130,8 @@ class _SequentialVideoReader:
             _log.debug("Export pipe open note (%s): %s", self.filepath, exc)
             self._proc = None
 
-    def read_frame_at(self, src_time: float) -> QImage | None:
+    def read_raw_frame_at(self, src_time: float) -> tuple[int, int, bytes] | None:
+        """Returns top-down (width, height, RGBA8888 bytes) with zero QImage copies for GPU texture upload."""
         if self._av_container is not None and self._av_stream is not None:
             t = max(0.0, float(src_time))
             tb = float(self._av_stream.time_base) if self._av_stream.time_base else (1.0 / 1000.0)
@@ -1139,15 +1141,19 @@ class _SequentialVideoReader:
                     self._av_container.seek(int(t * 1_000_000), any_frame=False, backward=True)
                     self._av_iter = self._av_container.decode(self._av_stream)
                     self._av_last_pts = -1e9
+                target_frame = None
                 for frame in self._av_iter:
                     pts_sec = float(frame.pts * tb) if frame.pts is not None else t
                     self._av_last_pts = pts_sec
-                    rgba = frame.reformat(width=self.out_w, height=self.out_h, format="rgba")
-                    arr = rgba.to_ndarray()
-                    self._last_img = QImage(arr.data, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
+                    target_frame = frame
                     if pts_sec >= t - (0.5 / self.fps):
                         break
-                return self._last_img
+                if target_frame is not None:
+                    rgba = target_frame.reformat(width=self.out_w, height=self.out_h, format="rgba")
+                    arr = rgba.to_ndarray()
+                    self._last_raw = (self.out_w, self.out_h, arr.tobytes())
+                    self._last_img = None
+                return self._last_raw
             except Exception as exc:
                 _log.debug("Export PyAV read error (%s); switching to FFmpeg pipe: %s", self.filepath, exc)
                 self._close_pyav()
@@ -1162,7 +1168,7 @@ class _SequentialVideoReader:
             target_idx = 0
 
         if self._proc is None or self._proc.stdout is None:
-            return self._last_img
+            return self._last_raw
 
         while self._next_idx <= target_idx:
             raw = self._proc.stdout.read(self.frame_bytes)
@@ -1174,14 +1180,23 @@ class _SequentialVideoReader:
                     if self._proc and self._proc.stdout:
                         raw = self._proc.stdout.read(self.frame_bytes)
                         if raw and len(raw) == self.frame_bytes:
-                            img = QImage(raw, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
-                            self._last_img = img
+                            self._last_raw = (self.out_w, self.out_h, raw)
+                            self._last_img = None
                             self._next_idx += 1
                             continue
                 break
-            img = QImage(raw, self.out_w, self.out_h, self.out_w * 4, QImage.Format_RGBA8888).copy()
-            self._last_img = img
+            self._last_raw = (self.out_w, self.out_h, raw)
+            self._last_img = None
             self._next_idx += 1
+        return self._last_raw
+
+    def read_frame_at(self, src_time: float) -> QImage | None:
+        raw_res = self.read_raw_frame_at(src_time)
+        if raw_res is None:
+            return self._last_img
+        if self._last_img is None:
+            rw, rh, raw = raw_res
+            self._last_img = QImage(raw, rw, rh, rw * 4, QImage.Format_RGBA8888).copy()
         return self._last_img
 
     def _close_pyav(self):
@@ -1196,6 +1211,7 @@ class _SequentialVideoReader:
 
     def close(self):
         self._last_img = None
+        self._last_raw = None
         self._close_pyav()
         if self._proc is not None:
             try:
@@ -1931,6 +1947,36 @@ class CompositorExportWorker(QThread):
             img = reader.read_frame_at(src_time)
             return img if (img is not None and not img.isNull()) else extract_video_frame(fp, src_time, non_blocking=False)
 
+        def raw_frame_provider(clip, src_time: float) -> tuple[int, int, bytes] | None:
+            fp = clip.filepath
+            if not fp or clip.media_type != "video":
+                return None
+            is_pre_rev = bool(getattr(clip, "reversed_filepath", "") and clip.filepath == getattr(clip, "reversed_filepath", ""))
+            if getattr(clip, "reversed", False) and not is_pre_rev:
+                rev_fp = reversed_paths.get(clip.clip_id)
+                if not rev_fp:
+                    return None
+                spd = max(0.25, min(4.0, getattr(clip, "speed", 1.0)))
+                fwd_time = max(0.0, (clip.source_offset + clip.duration_sec * spd) - src_time)
+                reader = video_readers.get(clip.clip_id)
+                if reader is None:
+                    _enforce_reader_cap()
+                    rw, rh = _get_scaled_dims(fp)
+                    reader = _SequentialVideoReader(rev_fp, 0.0, clip.duration_sec * spd, fps, rw, rh, vaapi_device=hw_vaapi_dev)
+                    video_readers[clip.clip_id] = reader
+                reader.last_used_frame = cur_frame_idx[0]
+                return reader.read_raw_frame_at(fwd_time)
+
+            reader = video_readers.get(clip.clip_id)
+            if reader is None:
+                _enforce_reader_cap()
+                rw, rh = _get_scaled_dims(fp)
+                spd = max(0.25, min(4.0, getattr(clip, "speed", 1.0)))
+                reader = _SequentialVideoReader(fp, clip.source_offset, clip.duration_sec * spd, fps, rw, rh, vaapi_device=hw_vaapi_dev)
+                video_readers[clip.clip_id] = reader
+            reader.last_used_frame = cur_frame_idx[0]
+            return reader.read_raw_frame_at(src_time)
+
         def _track_visible(tidx: int) -> bool:
             if 0 <= tidx < len(self.tracks):
                 return bool(self.tracks[tidx].get("visible", True))
@@ -2050,6 +2096,34 @@ class CompositorExportWorker(QThread):
         joined_out_ids, joined_in_ids = comp.joined_edge_ids(self.clips, self.tracks)
         gop = fps * 2
 
+        gpu_comp_box: list = [None]
+        gpu_init_tried = [False]
+
+        def _ensure_gpu_compositor():
+            if gpu_init_tried[0]:
+                return gpu_comp_box[0]
+            gpu_init_tried[0] = True
+            if not bool(self.settings_data.get("use_gpu_compositor", True)):
+                return None
+            try:
+                from gpu_compositor import GpuCompositor, MODERNGL_AVAILABLE
+                if not MODERNGL_AVAILABLE:
+                    return None
+                gc_inst = GpuCompositor(
+                    self.settings_data,
+                    w,
+                    h,
+                    color_values=self.color_values,
+                    apply_to_all=self.apply_to_all,
+                )
+                gpu_comp_box[0] = gc_inst
+                self.log_line.emit(f"GPU Shader Compositor active: {gc_inst.renderer_name} (ModernGL headless EGL)")
+                return gc_inst
+            except Exception as gpu_exc:
+                _log.warning("GPU Shader Compositor unavailable; falling back to CPU: %s", gpu_exc)
+                self.log_line.emit(f"GPU Shader Compositor unavailable ({gpu_exc}) — using CPU UnifiedCompositor.")
+                return None
+
         def _drain_stderr(pipe):
             try:
                 for raw_ln in iter(pipe.readline, b""):
@@ -2151,8 +2225,9 @@ class CompositorExportWorker(QThread):
                         continue
 
             expected_bytes = w * h * 4
-            reusable_canvas = QImage(w, h, QImage.Format_RGBA8888)
             row_bytes = w * 4
+            gc_eng = _ensure_gpu_compositor()
+            reusable_canvas = None if gc_eng is not None else QImage(w, h, QImage.Format_RGBA8888)
 
             for rel_idx in range(seg_frames):
                 if self._cancelled or writer_error or (self._proc and self._proc.poll() is not None):
@@ -2164,29 +2239,57 @@ class CompositorExportWorker(QThread):
                 if rel_idx % 15 == 0:
                     _evict_finished_readers(t_now)
 
-                joined_map = comp.active_joined_transitions(self.clips, self.tracks, t_now)
-                fast_img = comp.try_fast_path_single_video(
-                    self.clips, self.tracks, t_now, w, h,
-                    frame_provider=frame_provider,
-                    joined_out_ids=joined_out_ids,
-                    joined_in_ids=joined_in_ids,
-                    joined_map=joined_map,
-                )
-                if fast_img is not None:
-                    rgba_img = fast_img if fast_img.format() == QImage.Format_RGBA8888 else fast_img.convertToFormat(QImage.Format_RGBA8888)
-                else:
-                    rgba_img = comp.render_frame_qimage(
-                        self.clips, self.tracks, t_now, w, h,
-                        frame_provider=frame_provider, is_export=True, reuse_buf=reusable_canvas,
-                    )
+                raw_payload = None
+                if gc_eng is not None:
+                    try:
+                        raw_payload = gc_eng.render_frame_bytes(
+                            self.clips,
+                            self.tracks,
+                            t_now,
+                            frame_provider=frame_provider,
+                            raw_frame_provider=raw_frame_provider,
+                            transparent_bg=False,
+                            joined_out_ids=joined_out_ids,
+                            joined_in_ids=joined_in_ids,
+                        )
+                    except Exception as gpu_rt_exc:
+                        _log.warning("GPU compositor runtime error; switching to CPU fallback: %s", gpu_rt_exc)
+                        self.log_line.emit(f"GPU compositor runtime error ({gpu_rt_exc}) — switching to CPU fallback...")
+                        try:
+                            gc_eng.release()
+                        except Exception:
+                            pass
+                        gpu_comp_box[0] = None
+                        gc_eng = None
+                        reusable_canvas = QImage(w, h, QImage.Format_RGBA8888)
 
-                if rgba_img.bytesPerLine() == row_bytes:
-                    raw_payload = memoryview(rgba_img.constBits())[:expected_bytes].tobytes()
-                else:
-                    raw_payload = b"".join(memoryview(rgba_img.constScanLine(y))[:row_bytes].tobytes() for y in range(h))
+                if raw_payload is None:
+                    if reusable_canvas is None:
+                        reusable_canvas = QImage(w, h, QImage.Format_RGBA8888)
+                    joined_map = comp.active_joined_transitions(self.clips, self.tracks, t_now)
+                    fast_img = comp.try_fast_path_single_video(
+                        self.clips, self.tracks, t_now, w, h,
+                        frame_provider=frame_provider,
+                        joined_out_ids=joined_out_ids,
+                        joined_in_ids=joined_in_ids,
+                        joined_map=joined_map,
+                    )
+                    if fast_img is not None:
+                        rgba_img = fast_img if fast_img.format() == QImage.Format_RGBA8888 else fast_img.convertToFormat(QImage.Format_RGBA8888)
+                    else:
+                        rgba_img = comp.render_frame_qimage(
+                            self.clips, self.tracks, t_now, w, h,
+                            frame_provider=frame_provider, is_export=True, reuse_buf=reusable_canvas,
+                        )
+
+                    if rgba_img.bytesPerLine() == row_bytes:
+                        raw_payload = memoryview(rgba_img.constBits())[:expected_bytes].tobytes()
+                    else:
+                        raw_payload = b"".join(memoryview(rgba_img.constScanLine(y))[:row_bytes].tobytes() for y in range(h))
+                    rgba_img = None
+
                 if not _safe_queue_put(raw_payload):
                     break
-                rgba_img = None
 
                 if rel_idx % max(1, fps // 2) == 0:
                     pct = min(max_pct, int(((done_before + rel_idx) / float(total_frames)) * max_pct))
@@ -2388,7 +2491,8 @@ class CompositorExportWorker(QThread):
                 self._proc = subprocess.Popen(webm_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 st_thr = threading.Thread(target=_drain_stderr, args=(self._proc.stderr,), daemon=True)
                 st_thr.start()
-                reusable_rgba = QImage(w, h, QImage.Format_RGBA8888)
+                gc_eng = _ensure_gpu_compositor()
+                reusable_rgba = None if gc_eng is not None else QImage(w, h, QImage.Format_RGBA8888)
                 row_b = w * 4
                 exp_b = w * h * 4
                 for f_idx in range(total_frames):
@@ -2398,14 +2502,39 @@ class CompositorExportWorker(QThread):
                     t_now = f_idx / float(fps)
                     if f_idx % 15 == 0:
                         _evict_finished_readers(t_now)
-                    frame_img = comp.render_frame_qimage(
-                        self.clips, self.tracks, t_now, w, h,
-                        frame_provider=frame_provider, is_export=True, reuse_buf=reusable_rgba, transparent_bg=True,
-                    )
-                    if frame_img.bytesPerLine() == row_b:
-                        payload = bytes(frame_img.constBits())[:exp_b]
-                    else:
-                        payload = b"".join(bytes(frame_img.constScanLine(y))[:row_b] for y in range(h))
+                    payload = None
+                    if gc_eng is not None:
+                        try:
+                            payload = gc_eng.render_frame_bytes(
+                                self.clips,
+                                self.tracks,
+                                t_now,
+                                frame_provider=frame_provider,
+                                raw_frame_provider=raw_frame_provider,
+                                transparent_bg=True,
+                                joined_out_ids=joined_out_ids,
+                                joined_in_ids=joined_in_ids,
+                            )
+                        except Exception as gpu_rt_exc:
+                            _log.warning("GPU compositor WebM runtime error; switching to CPU fallback: %s", gpu_rt_exc)
+                            try:
+                                gc_eng.release()
+                            except Exception:
+                                pass
+                            gpu_comp_box[0] = None
+                            gc_eng = None
+                            reusable_rgba = QImage(w, h, QImage.Format_RGBA8888)
+                    if payload is None:
+                        if reusable_rgba is None:
+                            reusable_rgba = QImage(w, h, QImage.Format_RGBA8888)
+                        frame_img = comp.render_frame_qimage(
+                            self.clips, self.tracks, t_now, w, h,
+                            frame_provider=frame_provider, is_export=True, reuse_buf=reusable_rgba, transparent_bg=True,
+                        )
+                        if frame_img.bytesPerLine() == row_b:
+                            payload = bytes(frame_img.constBits())[:exp_b]
+                        else:
+                            payload = b"".join(bytes(frame_img.constScanLine(y))[:row_b] for y in range(h))
                     try:
                         self._proc.stdin.write(payload)
                     except BrokenPipeError:
@@ -2558,6 +2687,12 @@ class CompositorExportWorker(QThread):
             for r in video_readers.values():
                 r.close()
             video_readers.clear()
+            if gpu_comp_box[0] is not None:
+                try:
+                    gpu_comp_box[0].release()
+                except Exception as exc:
+                    _log.debug("GPU compositor release note: %s", exc)
+                gpu_comp_box[0] = None
             image_cache.clear()
             clear_compositor_caches()
             shutil.rmtree(tmp_dir, ignore_errors=True)

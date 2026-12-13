@@ -54,7 +54,7 @@ def get_default_vaapi_device(dev_dir: str = "/dev/dri") -> str:
 # ============================================================================
 CONFIG = {
     "APP_NAME": "SliCut",
-    "APP_VERSION": "4.2.1",
+    "APP_VERSION": "4.3.0",
     "KIT_SCHEMA_VERSION": 2,
     "PROJECT_SCHEMA_VERSION": 2,
     "MAX_DIRECT_DOWNLOAD_MB": 250,
@@ -498,6 +498,7 @@ class SettingsManager:
             "use_proxy_playback": False,
             "proxy_scale": 640,
             "use_vaapi": True,
+            "use_gpu_compositor": True,
             "video_encoder": CONFIG["DEFAULT_VIDEO_ENCODER"],
             "vaapi_device": CONFIG["DEFAULT_VAAPI_DEVICE"],
             "playback_backend": PLAYBACK_CONFIG["BACKEND"],

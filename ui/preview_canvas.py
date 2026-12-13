@@ -1,5 +1,7 @@
 # slicut/ui/preview_canvas.py
 import math
+import queue
+import threading
 import time
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
@@ -9,6 +11,163 @@ from fx_library import MPV_NATIVE_FX_IDS, build_mpv_vf_chain
 from keyframes import set_keyframe
 from media_engine import ASYNC_DECODER, MpvGLWidget, extract_video_frame, probe_media
 from ui.rigging import add_bone_joint, evaluate_puppet
+
+
+class _PreviewGpuWorker:
+    """Runs headless ModernGL/EGL GpuCompositor on a dedicated background thread.
+
+    OpenGL/EGL contexts are thread-local: calling eglMakeCurrent() on Qt's GUI
+    thread unbinds Qt's own OpenGL/Wayland backing context (used by MpvGLWidget
+    and the main window), turning the entire SliCut window solid black.
+    Isolating GpuCompositor on this worker thread keeps Qt's GUI context 100% intact.
+    """
+
+    def __init__(self):
+        self._req_q: queue.Queue = queue.Queue(maxsize=1)
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._disabled: bool = False
+
+    def _ensure_thread(self):
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._loop, name="SliCutPreviewGPU", daemon=True)
+            self._thread.start()
+
+    def _loop(self):
+        gpu_comp = None
+        try:
+            while True:
+                item = self._req_q.get()
+                if item is None:
+                    break
+                cmd, payload, done_evt, res_box = item
+                try:
+                    if cmd == "release":
+                        if gpu_comp is not None:
+                            try:
+                                gpu_comp.release()
+                            except Exception:
+                                pass
+                            gpu_comp = None
+                        res_box[0] = True
+                    elif cmd == "render":
+                        (
+                            settings_data,
+                            sw,
+                            sh,
+                            color_values,
+                            apply_to_all,
+                            proxy_resolver,
+                            interactive_fast,
+                            clips,
+                            tracks,
+                            t_now,
+                        ) = payload
+                        if gpu_comp is None:
+                            from gpu_compositor import GpuCompositor, MODERNGL_AVAILABLE
+                            if not MODERNGL_AVAILABLE:
+                                res_box[1] = RuntimeError("moderngl not installed")
+                                done_evt.set()
+                                continue
+                            gpu_comp = GpuCompositor(
+                                settings_data,
+                                sw,
+                                sh,
+                                color_values=color_values,
+                                apply_to_all=apply_to_all,
+                                proxy_resolver=proxy_resolver,
+                                is_preview=True,
+                                interactive_fast=interactive_fast,
+                            )
+                        else:
+                            gpu_comp.resize(sw, sh)
+                            gpu_comp.update_state(
+                                color_values=color_values,
+                                apply_to_all=apply_to_all,
+                                interactive_fast=interactive_fast,
+                            )
+                        res_box[0] = gpu_comp.render_frame_qimage(clips, tracks, t_now)
+                except Exception as exc:
+                    if gpu_comp is not None:
+                        try:
+                            gpu_comp.release()
+                        except Exception:
+                            pass
+                        gpu_comp = None
+                    res_box[1] = exc
+                finally:
+                    done_evt.set()
+        finally:
+            if gpu_comp is not None:
+                try:
+                    gpu_comp.release()
+                except Exception:
+                    pass
+
+    def render(
+        self,
+        settings_data: dict,
+        sw: int,
+        sh: int,
+        color_values: dict,
+        apply_to_all: bool,
+        proxy_resolver,
+        interactive_fast: bool,
+        clips: list,
+        tracks: list,
+        t_now: float,
+        timeout_sec: float = 2.0,
+    ):
+        if self._disabled:
+            return None
+        with self._lock:
+            self._ensure_thread()
+            done_evt = threading.Event()
+            res_box: list = [None, None]
+            payload = (
+                dict(settings_data),
+                int(sw),
+                int(sh),
+                dict(color_values or {}),
+                bool(apply_to_all),
+                proxy_resolver,
+                bool(interactive_fast),
+                list(clips),
+                list(tracks),
+                float(t_now),
+            )
+            try:
+                self._req_q.put(("render", payload, done_evt, res_box), timeout=0.5)
+            except queue.Full:
+                return None
+            if not done_evt.wait(timeout=timeout_sec):
+                return None
+            if res_box[1] is not None:
+                self._disabled = True
+                return None
+            return res_box[0]
+
+    def reset_error(self):
+        self._disabled = False
+
+    def release(self, stop_thread: bool = False):
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                return
+            done_evt = threading.Event()
+            res_box: list = [None, None]
+            try:
+                self._req_q.put(("release", None, done_evt, res_box), timeout=0.5)
+                done_evt.wait(timeout=1.5)
+            except Exception:
+                pass
+            if stop_thread:
+                try:
+                    self._req_q.put(None, timeout=0.5)
+                except Exception:
+                    pass
+                self._thread.join(timeout=1.5)
+                self._thread = None
 
 
 class PreviewOverlayCanvas(QWidget):
@@ -26,6 +185,7 @@ class PreviewOverlayCanvas(QWidget):
         self.mpv_active_clip_id: str | None = None
         self.preview_quality: float = float(settings_mgr.data.get("preview_quality", 1.0))
         self.interactive_preview: bool = False
+        self._gpu_worker = _PreviewGpuWorker()
         self._media_dim_cache: dict[str, tuple[int, int]] = {}
         self.draw_mode: bool = False
         self.rig_edit_mode: bool = False
@@ -55,6 +215,27 @@ class PreviewOverlayCanvas(QWidget):
             apply_to_all=self.color_grading.apply_to_all,
             proxy_resolver=(self.proxy_manager.resolve_for_preview if self.proxy_manager else None),
             interactive_fast=self.interactive_preview,
+        )
+
+    def release_gpu(self, stop_thread: bool = False):
+        """Releases the dedicated preview GPU worker's headless ModernGL context."""
+        self._gpu_worker.release(stop_thread=stop_thread)
+
+    def _render_gpu_frame(self, sw: int, sh: int, t_now: float):
+        if not bool(self.settings.data.get("use_gpu_compositor", True)):
+            self._gpu_worker.release(stop_thread=False)
+            return None
+        return self._gpu_worker.render(
+            self.settings.data,
+            sw,
+            sh,
+            self.color_grading.get_values(),
+            self.color_grading.apply_to_all,
+            (self.proxy_manager.resolve_for_preview if self.proxy_manager else None),
+            self.interactive_preview,
+            self.timeline.clips,
+            self.timeline.tracks,
+            t_now,
         )
 
     def _get_media_dims(self, filepath: str) -> tuple[int, int] | None:
@@ -167,9 +348,11 @@ class PreviewOverlayCanvas(QWidget):
             dpr = max(1.0, float(self.devicePixelRatioF()))
             sw = max(64, int(round(stage.width() * dpr * q_scale)))
             sh = max(64, int(round(stage.height() * dpr * q_scale)))
-            frame_img = comp.render_frame_qimage(
-                self.timeline.clips, self.timeline.tracks, t_now, sw, sh, is_export=False
-            )
+            frame_img = self._render_gpu_frame(sw, sh, t_now)
+            if frame_img is None:
+                frame_img = comp.render_frame_qimage(
+                    self.timeline.clips, self.timeline.tracks, t_now, sw, sh, is_export=False
+                )
             painter.drawImage(stage, frame_img)
 
         painter.restore()
@@ -633,6 +816,10 @@ class PreviewCanvas(QWidget):
 
     def set_preview_quality(self, scale: float):
         self.overlay.preview_quality = max(0.25, min(1.0, float(scale)))
+        if bool(self.overlay.settings.data.get("use_gpu_compositor", True)):
+            self.overlay._gpu_worker.reset_error()
+        else:
+            self.overlay.release_gpu(stop_thread=False)
         self.overlay.update()
 
     def set_interactive_preview(self, active: bool):
@@ -804,4 +991,5 @@ class PreviewCanvas(QWidget):
         self.overlay.update()
 
     def shutdown(self):
+        self.overlay.release_gpu(stop_thread=True)
         self.mpv_widget.shutdown()
